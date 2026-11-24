@@ -2607,7 +2607,15 @@ static void direct_spans(road_strip *strips, sprite_color *colors, const mixing 
 		if (x < 320 && (sprites[x] & sprites[x + 1]) != 0xffff)
 		{
 			first = x;
-			do { x += 2; } while (x < 320 && (sprites[x] & sprites[x + 1]) != 0xffff);
+			/* An edge can lead into an opaque sprite interior. Resume the
+			   sprite-only writer as soon as both pixels qualify. */
+			do {
+				x += 2;
+				if (x == 320 || (sprites[x] & sprites[x + 1]) == 0xffff) break;
+				unsigned next_left, next_right;
+				if (visible_sprite(colors, setup, road, sprites[x], &next_left) &&
+					visible_sprite(colors, setup, road, sprites[x + 1], &next_right)) break;
+			} while (true);
 			scrolled_span(row, pens, first, x);
 			draw_direct_row(setup, road, sky, back, sky_row, y, first, x, pens, backdrop, shade);
 		}
@@ -2625,6 +2633,9 @@ static bool foreground_is_dense(void)
 	return occupied * 4 >= (HEIGHT / 8) * 20;
 }
 
+#if defined(ORUNNERS_AMIGA) && defined(__GNUC__)
+__attribute__((noinline))
+#endif
 static void draw_dense_road(const mixing *setup, const mix_layer *road, const mix_layer *sky,
 	const mix_layer *back, const zoomed_layer *sky_map, const scrolled_layer *road_map)
 {
