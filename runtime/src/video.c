@@ -2481,12 +2481,42 @@ static inline void draw_direct_row(const mixing *setup,
 	}
 }
 
+/* Sprite-free, transparent road at native scenery scale. The row already
+   includes vertical scroll and flip. Decode one background tile per run. */
+static void native_scenery_span(const zoomed_row *row, const mix_layer *sky,
+	unsigned background, int x, int end, uint16_t *rgb, uint8_t *indexed)
+{
+	const int step = row->x_step == (1u << 20) ? 1 : -1;
+	unsigned column = (row->x_start >> 20) + step * (x - video.visible.left - video.side);
+	while (x < end)
+	{
+		const int within = column & 15;
+		int count = step > 0 ? 16 - within : within + 1;
+		if (count > end - x) count = end - x;
+		const unsigned page = row->pages[(column >> 9) & 1];
+		const unsigned cell = video_word((page << 9) | ((row->line >> 4) << 5) | ((column >> 4) & 31));
+		const unsigned tile = tile_index(((unsigned)row->bank << 13) | (cell & 0x1fff));
+		const uint8_t *pixels = video.graphics.tile_pens[tile];
+		const int line = (row->line & 15) ^ (cell & 0x8000 ? 15 : 0);
+		const int flip = cell & 0x4000 ? 15 : 0;
+		for (int j = 0; j < count; ++j)
+		{
+			unsigned pen = pixels ? pixels[line * 16 + ((within + j * step) ^ flip)] : 0;
+			unsigned color = pen ? packed_colors[palette_color(0, sky, (cell & 0x1ff0) | pen) & 0x7fff] : background;
+			if (rgb) rgb[x+j] = color;
+			else indexed[x+j] = (uint8_t)color;
+		}
+		x += count;
+		column += count * step;
+	}
+}
+
 typedef struct road_strip
 {
 	uint32_t key;
 	uint16_t pens[16], rgb[16];
 	uint8_t indexed[16];
-	bool opaque;
+	bool opaque, clear;
 } road_strip;
 
 static const road_strip *road_strip_at(road_strip *strips, const scrolled_row *row,
@@ -2504,11 +2534,13 @@ static const road_strip *road_strip_at(road_strip *strips, const scrolled_row *r
 		const unsigned tile = tile_index(((unsigned)row->bank << 13) | (cell & 0x1fff));
 		const uint8_t *pixels = video.graphics.tile_pens[tile];
 		strip->opaque = true;
+		strip->clear = true;
 		for (int i = 0; i < 16; ++i)
 		{
 			unsigned pen = pixels ? pixels[line * 16 + (flip ? 15 - i : i)] : 0;
 			strip->pens[i] = pen ? (cell & 0x1ff0) | pen : 0;
 			if (!pen) strip->opaque = false;
+			else strip->clear = false;
 			unsigned color = packed_colors[palette_color(0, road, strip->pens[i]) & 0x7fff];
 			strip->rgb[i] = color;
 			strip->indexed[i] = (uint8_t)color;
@@ -2545,7 +2577,7 @@ static inline bool visible_sprite(sprite_color *cache, const mixing *setup, cons
 
 static void direct_spans(road_strip *strips, sprite_color *colors, const mixing *setup,
 	const mix_layer *road, const mix_layer *sky, const mix_layer *back, const zoomed_row *sky_row,
-	const scrolled_row *row, int y, int backdrop, const sky_shade *shade)
+	const scrolled_row *row, int y, int backdrop, const sky_shade *shade, bool native_scale)
 {
 	uint16_t pens[320];
 	const uint16_t *sprites = video.sprites[0][video.shown_sprites][y];
@@ -2571,6 +2603,12 @@ static void direct_spans(road_strip *strips, sprite_color *colors, const mixing 
 					n &= ~1;
 					if (out16) memcpy(out16 + i, strip->rgb + at, n * sizeof(*out16));
 					else memcpy(out8 + i, strip->indexed + at, n);
+				}
+				else if (native_scale && strip->clear && !shade && n >= 2)
+				{
+					n &= ~1;
+					unsigned background = packed_colors[palette_color(0, back, backdrop) & 0x7fff];
+					native_scenery_span(sky_row, sky, background, i, i+n, out16, out8);
 				}
 				else
 				{
@@ -2639,6 +2677,9 @@ __attribute__((noinline))
 static void draw_dense_road(const mixing *setup, const mix_layer *road, const mix_layer *sky,
 	const mix_layer *back, const zoomed_layer *sky_map, const scrolled_layer *road_map)
 {
+	const unsigned unit = 1u << 20;
+	const bool native_scale = (sky_map->x_step == unit || sky_map->x_step == 0u - unit) &&
+		(sky_map->y_step == unit || sky_map->y_step == 0u - unit);
 	road_strip strips[64] = {0};
 	sprite_color colors[256] = {0};
 	sky_band band = { .map_row = -1, .cell = -1 };
@@ -2650,7 +2691,7 @@ static void draw_dense_road(const mixing *setup, const mix_layer *road, const mi
 		const sky_shade *shade = in_sky ? sky_band_row(&band, &sky_row, sky) : NULL;
 		in_sky = shade != NULL;
 		const int backdrop = backdrop_pen(y);
-		direct_spans(strips, colors, setup, road, sky, back, &sky_row, &road_row, y, backdrop, shade);
+		direct_spans(strips, colors, setup, road, sky, back, &sky_row, &road_row, y, backdrop, shade, native_scale);
 	}
 }
 
