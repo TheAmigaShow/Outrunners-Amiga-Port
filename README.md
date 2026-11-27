@@ -2,8 +2,8 @@
 
 <a href="https://recomplauncher.com/game/outrunners-port"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-Sega's 1992 arcade game *OutRunners* as a native game for computers, the Nintendo Switch, Android and Anbernic's
-handhelds, built on its decompilation, [outrunners-decomp](https://github.com/cheviman/outrunners-decomp): the
+Sega's 1992 arcade game *OutRunners* as a native game for computers, the Raspberry Pi, the Nintendo Switch,
+Android, iPhone and iPad, and Anbernic's handhelds, built on its decompilation, [outrunners-decomp](https://github.com/cheviman/outrunners-decomp): the
 game's program in C, checked frame by frame against MAME in picture and sound. Two games come out of it:
 
 - **OutRunners Arcade**: the arcade game as it is, both cabinet screens side by side.
@@ -29,7 +29,8 @@ For the single-player AGA and RTG release, see the [M10 installation and build g
 ## Playing it
 
 Download the package for Windows, Linux or macOS from the
-[releases](https://github.com/cheviman/outrunners-port/releases). Keep `orunners.zip` beside the game, or drop it
+[releases](https://github.com/cheviman/outrunners-port/releases); for a Raspberry Pi 3 or later with the 64-bit
+Raspberry Pi OS, `outrunners-VERSION-raspberrypi-arm64.tar.gz`, the Linux games for its processor. Keep `orunners.zip` beside the game, or drop it
 on its window when it asks: the first time, it takes the assets out of it. `--game` gives it the set's path
 (`OutRunners --game D:\roms\orunners.zip`), for a shortcut; with
 [RecompLauncher](https://recomplauncher.com/game/outrunners-port) you pick `orunners.zip` once and it does the
@@ -37,7 +38,7 @@ rest (`recomplauncher.json`, in each package).
 
 Each device has a package of its own: the game without its assets, and the tool (for Windows, macOS and Linux)
 that makes it on your computer with your ROM set. Each package's name carries the release's version
-(`outrunners-v1.3.2-windows-x64.zip`):
+(`outrunners-v1.4.1-windows-x64.zip`):
 
 - **Nintendo Switch** (`outrunners-VERSION-switch.zip`): OutRunners NSP makes `OutRunners.nsp`, for a console
   with Atmosphere ([ports/switch](ports/switch/README.md)).
@@ -47,6 +48,9 @@ that makes it on your computer with your ROM set. Each package's name carries th
   makes the folder for PORTS ([ports/anbernic](ports/anbernic/README.md)).
 - **The R36S on ArkOS** (`outrunners-VERSION-r36s.zip`, RK3326, with PortMaster): OutRunners R36S makes the
   folder for ArkOS's ports ([ports/r36s](ports/r36s/README.md)).
+- **iPhone and iPad** (`outrunners-VERSION-ios.zip`): no tool there, an unsigned `OutRunners.ipa` you install
+  with AltStore, SideStore or Sideloadly; the game takes its assets out of your `orunners.zip` on the device,
+  in its folder in the Files app ([ports/ios](ports/ios/README.md)).
 
 What a tool makes has the game's data in it: it is yours alone, never share it.
 
@@ -58,20 +62,26 @@ What a tool makes has the game's data in it: it is yours alone, never share it.
 - **& KNUCKLES**: CLASSIC (the arcade's game, a little more time), TIME ATTACK (against your fastest run's ghost),
   FULL (all 31 courses in one race), REVERSE (from a goal back to the start).
 - **OPTIONS**: controls, difficulty, time, video (window, full screen, sharp, smooth or CRT pixels, a wider
-  picture: AUTO, the screen's shape, as a Steam Deck's in its hands or on a TV, or 16:10, 16:9 or 20:9;
-  VSYNC), volume, sound test, steering, FPS.
-- **The radio**: << and >> go round its ten songs and Jingle Bell, the hidden one, between Last Wave and
-  Magical Sound Shower.
+  picture: AUTO, the screen's shape, as a Steam Deck's in its hands, a TV's or an ultrawide monitor's, or
+  16:10, 16:9, 20:9 or 21:9; VSYNC), sound (the volume, and the music, the effects and the voices apart;
+  the radio's MUSIC button), sound test, steering, FPS.
+- **The radio**: << and >> go round the ten songs and Jingle Bell, the hidden one, between Last Wave and
+  Magical Sound Shower. MUSIC is the cabinet's, from the car's song to the station and its DJ and back
+  (OPTIONS > SOUND > MUSIC BUTTON: ARCADE), or goes round it all, one button (ALL SONGS): each song, then
+  after Last Wave the station, then Magical Sound Shower again.
 - **The pause** in a race: CONTINUE, RESTART, QUIT GAME.
 - **The picture**: the scenery the arcade draws every other frame to make it look faint (the spray of Niagara's
   falls, the pyramids) is drawn see-through instead, so it does not blink.
 
 ## Controls
 
-- **Keyboard**: the arrows steer, accelerate and brake; Q and A shift up and down; space is the radio; Enter
-  starts and pauses.
+- **Keyboard**: the arrows steer, accelerate and brake; Q and A shift up and down; space is the radio's MUSIC,
+  [ and ] its << and >>; Enter starts and pauses. OPTIONS > STEERING > SPEED is how fast the keys (and a d-pad)
+  turn the wheel, 1 to 9, or INSTANT: all the way at once, and back to the centre at once.
 - **Game controller**: the left stick or the d-pad steers, the right trigger accelerates, the left trigger
-  brakes, the shoulders shift. OPTIONS > CONTROLS changes them.
+  brakes, the shoulders shift. OPTIONS > CONTROLS changes them: the key or button pressed there takes the
+  control's place. A stick's way can be one too (the right stick's up and down as the pedals, pressed as far
+  as the stick goes); in `controls.ini`, by hand, a control can have 2 keys and 3 buttons.
 - **Racing wheel**: a wheel SDL knows (a Logitech G29) works as it is plugged in. Any other (a Thrustmaster
   T300RS) is set up once in OPTIONS > STEERING > SET UP WHEEL: turn the wheel left, press the gas, the brake, and
   the buttons it asks for; pedals and a shifter plugged in on their own are taken as they are pressed. Also in
@@ -111,9 +121,10 @@ anyone asks you to pay for this game, it is not this project.
 
 ## Building it
 
-Python 3.10 or newer, CMake 3.20 or newer, a C11 / C++17 compiler and SDL2 2.30 or newer (on Windows its
-development package for Visual C++ unpacked in `build/downloads/sdl2/`; elsewhere the system's, `libsdl2-dev` on
-Debian and Ubuntu; or `-DORUNNERS_STATIC_SDL2=ON` to build it from its source). Clone it with its submodules and
+Python 3.10 or newer, CMake 3.20 or newer, a C11 / C++17 compiler and SDL 3.2 or newer (on Windows its
+development package for Visual C++ unpacked in `build/downloads/sdl3/`; elsewhere the system's, `libsdl3-dev` on
+Debian 13 and Ubuntu 25.04 on; or `-DORUNNERS_STATIC_SDL=ON` to build SDL 3.4.20 from its source, as the packages
+do). Clone it with its submodules and
 build it:
 
 ```bash
@@ -142,6 +153,6 @@ decompilation itself (its status, the tools, the assets' formats, the checks aga
   `ymfm/LICENSE` beside it.
 - NETWORK's rooms and datagrams are [arcade-lan](https://github.com/cheviman/arcade-lan) (`lan/`, a submodule),
   BSD 3-Clause, whose terms are in `lan/LICENSE`.
-- The window port links SDL2 (zlib License); the packages carry it inside the executable, with its terms and the
+- The window port links SDL 3 (zlib License); the packages carry it inside the executable, with its terms and the
   ones above in `licenses/`.
 - OutRunners is a trademark of SEGA. This project is not affiliated with or endorsed by SEGA.

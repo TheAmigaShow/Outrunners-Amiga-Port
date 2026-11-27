@@ -366,6 +366,7 @@ static void init_sample(multipcm *chip, multipcm_voice *voice, uint32_t index)
 	voice->start = (uint32_t)header[0] << 16 | (uint32_t)header[1] << 8 | header[2];
 	voice->format = (uint8_t)((voice->start >> 20) & 0xfe);
 	voice->start &= 0x3fffff;
+	voice->category = chip->category_of ? (uint8_t)(chip->category_of(voice->start) % MULTIPCM_CATEGORIES) : 0;
 	voice->loop = (uint32_t)header[3] << 8 | header[4];
 	voice->end = 0x10000 - ((uint32_t)header[5] << 8 | header[6]);
 	voice->attack_reg = (header[8] >> 4) & 0xf;
@@ -457,6 +458,8 @@ void multipcm_init(multipcm *chip, uint32_t clock, uint8_t (*read)(uint32_t addr
 	memset(chip, 0, sizeof(*chip));
 	chip->next_active[MULTIPCM_VOICES] = MULTIPCM_VOICES;
 	chip->read = read;
+	for (int category = 0; category < MULTIPCM_CATEGORIES; category++)
+		chip->category_gain[category] = 256;
 	chip->rate = (float)clock / CLOCK_DIVIDER;
 	make_tables(chip->rate);
 }
@@ -617,6 +620,8 @@ static int generate(multipcm *chip, multipcm_compact *compact, int32_t *left, in
 				static const uint8_t pans[8] = { 0, 2, 14, 1, 15, 3, 13, 0 };
 				vol = (vol & 127) | ((unsigned)pans[(voice->start >> 5) & 7] << 7);
 			}
+			if (chip->category_gain[voice->category] != 256)    /* (a port's mix: its category's gain) */
+				sample = (sample * chip->category_gain[voice->category]) >> 8;
 			smpl += (tables.left_pan[vol] * sample) >> TL_SHIFT;
 			smpr += (tables.right_pan[vol] * sample) >> TL_SHIFT;
 		}

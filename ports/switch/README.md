@@ -5,9 +5,11 @@ is the same game as on a computer, with what a game console asks for:
 
 - **The picture is WIDE, fixed**: the Switch's screen and a TV are 16:9, and the game's 16:9 picture fills
   them. OPTIONS has no VIDEO page.
-- **The controls are fixed**: the left stick or the d-pad steers, ZR or A is the gas, ZL or B the brake, R
-  and L shift up and down, Y is the radio (the d-pad's up and down its songs), + starts and pauses. OPTIONS
-  has no CONTROLS page.
+- **The controls**: the left stick or the d-pad steers, ZR or A is the gas, ZL or B the brake, R and L shift
+  up and down, Y is the radio (the d-pad's up and down its songs), + starts and pauses. OPTIONS has no
+  CONTROLS page; `/switch/outrunners/controls.ini` on the SD card changes them by hand, a line a control with
+  its buttons after the `|`: `gas = Up | rightstickup, righttrigger, a` and `brake = Down | rightstickdown,
+  lefttrigger, b` give the right stick's up and down the pedals, pressed as far as the stick goes (issue 42).
 - **2 PLAYERS side by side**, with a second controller (another pair of Joy-Con or a Pro Controller).
 - **The board's video is drawn on three cores**: the game runs on core 0, the video's rows on cores 1 and 2
   too (`runtime/src/workers.c`, libnx's threads, each on its core); in a one player game only the screen
@@ -17,7 +19,9 @@ is the same game as on a computer, with what a game console asks for:
   player's ROM set on the player's computer. The Switch only installs and plays it.
 
 What the game writes (its settings, the EEPROM, the bookkeeping, TIME ATTACK's times) goes to
-`/switch/outrunners/` on the SD card, with `outrunners.log`, the steps of its start and its frames' pace.
+`/switch/outrunners/` on the SD card, with `outrunners.log`, the steps of its start; with an empty file
+`pace.txt` in that folder, its frames' pace too, every 300 frames (without it nothing is written to the card
+while the game runs).
 
 ## Making the .nsp (for players)
 
@@ -62,7 +66,7 @@ With [devkitPro](https://devkitpro.org/wiki/Getting_Started): its installer's **
 then, in devkitPro's MSys2 shell (Windows) or a shell with devkitPro's pacman (Linux, macOS):
 
 ```bash
-pacman -S --needed switch-sdl2 switch-cmake switch-pkg-config
+pacman -S --needed switch-mesa switch-libdrm_nouveau switch-cmake switch-pkg-config
 ```
 
 Then, from the repository's folder, in that shell:
@@ -91,8 +95,8 @@ the game alone (`switch.cmake`), into `build/bin/switch/`:
 cmake --build build/cmake --config Release --target orunners_nsp
 ```
 
-Its window is built where the game's is, with SDL2 (with `font.bmp`, and on Windows `SDL2.dll` unless
-SDL2 is built in); without SDL2 the tool is its command line alone. It lands in `build/bin/`, beside
+Its window is built where the game's is, with SDL 3 (with `font.bmp`, and on Windows `SDL3.dll` unless
+SDL is built in); without SDL 3 the tool is its command line alone. It lands in `build/bin/`, beside
 `build/bin/switch/`, so from the repository it makes the `.nsp` at once:
 
 ```bash
@@ -135,10 +139,10 @@ As SegaSonic NSP makes SegaSonic's (its `crypto.c`, `formats.c`, `make_nsp.c`, `
 | `nsp/rom_pack.c` | the assets pack out of the ROM set, as the first run makes it |
 | `nsp/make_nsp.c` | the `.nsp` from its inputs, for the command line and the window |
 | `nsp/main.c` | the tool's command line; started with nothing, its window |
-| `nsp/window.c` | the window (SDL2, with Kenney Mini's letters: `ports/sdl2/letters.c`) |
+| `nsp/window.c` | the window (SDL 3, with Kenney Mini's letters: `ports/sdl/letters.c`) |
 | `nsp/folder_dialog.c` | the system's folder dialog: Windows', macOS's (`osascript`), Linux's (`zenity` or `kdialog`) |
 
-The game's own changes for the Switch are in `ports/sdl2/main.c` (`__SWITCH__`: the romfs, the SD card
+The game's own changes for the Switch are in `ports/sdl/main.c` (`__SWITCH__`: the romfs, the SD card
 folder, the screen; `ORUNNERS_HANDHELD`: the fixed picture), `console/menu.c` (OPTIONS without VIDEO and
 CONTROLS, `ORUNNERS_TWO_PLAYERS`, `ORUNNERS_SYSTEM_EXIT`) and `runtime/src/tasks.c` (the game's two tasks
 on stacks of their own without ucontext, which the Switch's C library has not).

@@ -13,7 +13,7 @@ window when it asks for it.
 The games
 ---------
 OutRunners           the console version: one screen, a menu (ARCADE, 2 PLAYERS, NETWORK, & KNUCKLES with
-                     CLASSIC, TIME ATTACK, FULL and REVERSE, OPTIONS), WIDE 16:9 and 20:9, the pause, game
+                     CLASSIC, TIME ATTACK, FULL and REVERSE, OPTIONS), WIDE up to 21:9, the pause, game
                      controllers and keys set in OPTIONS > CONTROLS
 OutRunners Arcade    the arcade game as it is, both cabinet screens side by side
 
@@ -52,14 +52,14 @@ The devices
 -----------
 The Nintendo Switch, Android, Anbernic's H700 handhelds and the R36S on ArkOS have packages of their own on
 the same release page: outrunners-VERSION-switch.zip, outrunners-VERSION-android.zip,
-outrunners-VERSION-anbernic.zip and outrunners-VERSION-r36s.zip (VERSION is the release's, v1.3.2 say). Each has the device's game without assets and the tool, for
+outrunners-VERSION-anbernic.zip and outrunners-VERSION-r36s.zip (VERSION is the release's, v1.4.1 say). Each has the device's game without assets and the tool, for
 Windows, macOS and Linux, that makes yours on your computer with your ROM set.
 
 Licenses
 --------
 LICENSE.txt is the project's (BSD-3-Clause). licenses/ holds MAME's and ymfm's (the board's video and
 sound follow their behavior and tables), arcade-lan's (BSD-3-Clause: NETWORK's rooms and datagrams,
-github.com/cheviman/arcade-lan), SDL2's (zlib) and Kenney's (CC0: the windows' letters, the controls'
+github.com/cheviman/arcade-lan), SDL's (zlib) and Kenney's (CC0: the windows' letters, the controls'
 pictures).
 
 OutRunners is a trademark of SEGA. This project is not affiliated with or endorsed by SEGA, Nintendo,
