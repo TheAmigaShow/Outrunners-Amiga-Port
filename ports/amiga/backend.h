@@ -21,6 +21,7 @@ bool amiga_display_events(bool keys[128]);
 enum { FX_RECOVERY_NORMAL = 768, FX_RECOVERY_SHORT = 512 };
 /* Duration of the detailed race-start chime trace. */
 enum { RACE_START_DRIVING_TICKS = 300 };
+bool amiga_music_effects_below(unsigned blocks);
 bool amiga_music_effects_low(void);
 int amiga_music_start(const char *assets, unsigned recovery_frames, bool auto_gain);
 bool amiga_music_effects(const int32_t *samples, size_t frames);

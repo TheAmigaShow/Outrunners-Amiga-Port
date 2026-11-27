@@ -39,7 +39,7 @@ static uint64_t bench_ticks[BENCH_COUNT + 1];
 static unsigned bench_presented;
 static uint32_t bench_drained;
 
-enum audio_scene { OTHER, CAR_SELECT, START_GRID, DRIVING, AUDIO_SCENES };
+enum audio_scene { OTHER, CAR_SELECT, START_GRID, DRIVING, ROUTE_MAP, AUDIO_SCENES };
 static struct amiga_audio_stats audio_rows[AUDIO_SCENES];
 static bool audio_stats, menu30, auto_gain, trace_chime, trace_opening;
 static uint32_t clock_hz, clock_remainder, block_ticks;
@@ -69,22 +69,31 @@ static uint32_t menu_draws, menu_skips;
 static enum audio_scene current_audio_scene(void)
 {
 	const struct screen *left = &game->screen_1;
-	if (left->game_mode != 6 || !left->in_game) return OTHER;
+	if (left->game_mode != 6) return OTHER;
+	if (left->game_step >= 12 && left->game_step <= 15) return ROUTE_MAP;
+	if (!left->in_game) return OTHER;
 	if (left->game_step == 3) return CAR_SELECT;
 	if (left->game_step == 7) return left->race_started ? DRIVING : START_GRID;
 	return OTHER;
 }
 
+static bool effects_need_time(enum audio_scene scene)
+{
+	if (scene == START_GRID || scene == ROUTE_MAP)
+		return amiga_music_effects_below(2);
+	return amiga_music_effects_below(1);
+}
+
 static bool skip_race_draw(enum audio_scene scene, bool can_skip)
 {
-	if (scene != START_GRID && scene != DRIVING)
+	if (scene != START_GRID && scene != DRIVING && scene != ROUTE_MAP)
 	{
 		last_guard_skip = false;
 		return false;
 	}
 
 	++guard_stats[scene].ticks;
-	last_guard_skip = can_skip && !last_guard_skip && amiga_music_effects_low();
+	last_guard_skip = can_skip && !last_guard_skip && effects_need_time(scene);
 	if (last_guard_skip) ++guard_stats[scene].skipped;
 	return last_guard_skip;
 }
@@ -109,7 +118,7 @@ static void draw_game_frame(void)
 	{
 		++fade_ticks;
 		last_guard_skip = false;
-		if (was_fade && consecutive_fade_skips < 5 && (audio_behind || amiga_music_effects_low()))
+		if (was_fade && consecutive_fade_skips < 5 && (audio_behind || effects_need_time(scene)))
 		{
 			++fade_skipped;
 			++consecutive_fade_skips;
@@ -174,7 +183,7 @@ static void opening_sprites(bool erase, bool draw)
 
 static void print_audio_stats(void)
 {
-	static const char *const names[] = {"other", "car_select", "start_grid", "driving"};
+	static const char *const names[] = {"other", "car_select", "start_grid", "driving", "route_map"};
 	printf("Audio source: %s\n", streaming ? "streamed music and live effects" : "live mix");
 	printf("Car select: %s, %lu frames drawn, %lu skipped\n",
 		menu30 ? "up to half-rate" : "normal", (unsigned long)menu_draws, (unsigned long)menu_skips);
@@ -198,7 +207,7 @@ static void print_audio_stats(void)
 	if (fx_guard)
 	{
 		printf("FXGUARD fades: %u of %u eligible draws skipped\n", fade_skipped, fade_ticks);
-		for (unsigned i = START_GRID; i <= DRIVING; ++i)
+		for (unsigned i = START_GRID; i < AUDIO_SCENES; ++i)
 			printf("FXGUARD %s: %u of %u eligible draws skipped\n", names[i],
 				guard_stats[i].skipped, guard_stats[i].ticks);
 	}

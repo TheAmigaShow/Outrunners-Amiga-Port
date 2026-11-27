@@ -348,9 +348,14 @@ int amiga_music_start(const char *assets, unsigned recovery_frames, bool auto_ga
 
 /* Called by the sole producer, before drawing. Only the AHI worker can
    advance consumed during this snapshot on the single-CPU Amiga. */
+bool amiga_music_effects_below(unsigned blocks)
+{
+	return produced - consumed < AUDIO_FRAMES * blocks;
+}
+
 bool amiga_music_effects_low(void)
 {
-	return produced - consumed < AUDIO_FRAMES;
+	return amiga_music_effects_below(1);
 }
 
 bool amiga_music_effects(const int32_t *mix, size_t count)
