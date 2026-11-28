@@ -168,6 +168,7 @@ static struct
 	uint16_t sprites[S32_SCREENS][2][HEIGHT][WIDTH];    /* each screen's frame buffers: one is shown, the
 	                                                       list draws into the other */
 	int shown_sprites;
+	unsigned char dirty_rows[S32_SCREENS][2][HEIGHT];
 	bool erase_pending[S32_SCREENS][2], marks_pending[S32_SCREENS][2];
 	uint32_t frame[S32_SCREENS][HEIGHT][WIDTH];
 	clip_runs runs;
@@ -1598,6 +1599,9 @@ static int draw_sprite(uint32_t entry, int x_offset, int y_offset, const area *i
 	const int right = flip_x ? (x > inside->right ? inside->right : x) : x_end - 1;
 	if (left > right)
 		return taken;
+	/* Include transparent and clipped pixels conservatively, once per sprite. */
+	const int first_dirty = flip_y ? y_end + 1 : y;
+	memset(&video.dirty_rows[screen][video.shown_sprites ^ 1][first_dirty], 1, abs(y_end - y));
 	const bool excluded = outside->left <= outside->right && outside->top <= outside->bottom
 		&& left <= outside->right && right >= outside->left && top <= outside->bottom && bottom >= outside->top;
 	if (!from_ram && !sprite.indirect && !sprite.shadow && !video.extra_used && !excluded)
@@ -1807,7 +1811,17 @@ static void draw_sprites(int number)
 
 static void erase_sprite_bank(int screen, int bank, bool marks)
 {
-	memset(video.sprites[screen][bank], 0xff, sizeof(video.sprites[screen][bank]));
+	unsigned char *dirty = video.dirty_rows[screen][bank];
+	for (int row = 0; row < HEIGHT;)
+	{
+		while (row < HEIGHT && !dirty[row]) ++row;
+		const int first = row;
+		while (row < HEIGHT && dirty[row]) ++row;
+		if (row > first)
+			memset(video.sprites[screen][bank][first], 0xff,
+				(size_t)(row - first) * sizeof(video.sprites[screen][bank][0]));
+	}
+	memset(dirty, 0, HEIGHT);
 	if (marks) memset(video.extra_pixels[screen][bank], 0, sizeof(video.extra_pixels[screen][bank]));
 }
 
@@ -1880,6 +1894,7 @@ void s32_video_overlay_end(void)
 	for (int screen = 0; screen < S32_SCREENS; screen++)
 	{
 		apply_pending_erase(screen, video.shown_sprites);
+		memset(video.dirty_rows[screen][video.shown_sprites], 1, HEIGHT);
 		memcpy(video.sprites[screen][video.shown_sprites], overlay_saved[screen], sizeof(overlay_saved[screen]));
 	}
 }
@@ -2855,6 +2870,8 @@ void s32_video_init_graphics(const s32_graphics *graphics)
 	const uint32_t sprite_rom_words = video.sprite_rom_words;
 
 	memset(&video, 0, sizeof(video));
+	/* The initial zero-filled banks have never been erased to transparent. */
+	memset(video.dirty_rows, 1, sizeof(video.dirty_rows));
 	scenery_filter = NULL;
 	s32_video_set_output(NULL, S32_RGB332, false);
 	video.screens_shown = (1 << S32_SCREENS) - 1;
