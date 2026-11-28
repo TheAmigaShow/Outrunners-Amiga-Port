@@ -45,3 +45,25 @@ _amiga_c2p:
 #else
 	jmp _c2p1x1_8_c5_030
 #endif
+
+#ifdef __mc68060__
+	.globl _amiga_c2p_double_init
+_amiga_c2p_double_init:
+	movem.l %d2-%d6,-(%sp)
+	move.l #160,%d0
+	moveq #112,%d1
+	moveq #0,%d2
+	moveq #16,%d3
+	moveq #40,%d4
+	move.l #10240,%d5
+	move.l #160,%d6
+	jsr _c2p2x2_8_c5_gen_init
+	movem.l (%sp)+,%d2-%d6
+	rts
+
+	.globl _amiga_c2p_double
+_amiga_c2p_double:
+	move.l 4(%sp),%a0
+	move.l 8(%sp),%a1
+	jmp _c2p2x2_8_c5_gen
+#endif

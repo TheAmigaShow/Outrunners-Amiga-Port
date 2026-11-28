@@ -125,7 +125,12 @@ Sustained overload can still interrupt effects or slow the game.
 
 The game automatically uses the banks it finds. Use `LIVE` to compare live
 music synthesis with streaming, `PCM22` to require the half-rate bank, or
-`PCM16` for the original 16-bit output. The optional `HALF` setting samples
+`PCM16` for the original 16-bit output. On the 68060, the top-row **1** and **2** keys select native 320×224 or
+160×112 doubled output while playing. The selection applies at the next rendered
+frame, including the HUD. AGA uses Kalms’ eight-plane 2×2 converter and retains
+the PAL borders. The game starts in native mode.
+
+The optional `HALF` setting samples
 the scenery tilemaps at 160×112 and expands them. Sprites, the HUD, text and
 bitmap overlays retain their native resolution. The default uses full-resolution
 scenery on both processors. Add `FINE` to sample every vertical row of large

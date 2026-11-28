@@ -19,6 +19,10 @@ enum { WIDTH = 320, HEIGHT = 256, TOP = (HEIGHT - S32_VIDEO_HEIGHT) / 2,
 	/* Kalms 040/060 prefetches up to 16 bytes past the last source pixel. */
 	CHUNKY_BYTES = WIDTH * S32_VIDEO_HEIGHT + 32 };
 extern void amiga_c2p_init(void);
+#ifdef __mc68060__
+extern void amiga_c2p_double_init(void);
+extern void amiga_c2p_double(const uint8_t *pixels, void *planes);
+#endif
 extern void amiga_c2p(const uint8_t *pixels, void *planes);
 
 struct GfxBase *GfxBase;
@@ -173,6 +177,9 @@ static const char *open_aga(void)
 			return "PAL AGA screen opened without eight bitplanes";
 	}
 	amiga_c2p_init();
+#ifdef __mc68060__
+	amiga_c2p_double_init();
+#endif
 	load_palette();
 	return NULL;
 }
@@ -324,7 +331,13 @@ bool amiga_display_events(bool keys[128])
 	while ((message = (struct IntuiMessage *)GetMsg(window->UserPort)))
 	{
 		if (message->Class == IDCMP_RAWKEY)
+			{
 			keys[message->Code & 127] = !(message->Code & 128);
+#ifdef __mc68060__
+			if (message->Code == 0x01 || message->Code == 0x02)
+				amiga_video_request_double(message->Code == 0x02);
+#endif
+		}
 		else if (message->Class == IDCMP_REFRESHWINDOW)
 		{
 			BeginRefresh(window);
@@ -342,6 +355,18 @@ bool amiga_display_events(bool keys[128])
 void amiga_display_target(bool half)
 {
 	s32_video_set_output(use_rtg ? (void *)rtg_pixels : (void *)chunky, output_format, half);
+}
+
+static void convert_aga(uint8_t *destination)
+{
+#ifdef __mc68060__
+	if (amiga_video_frame_double())
+	{
+		amiga_c2p_double(chunky, destination);
+		return;
+	}
+#endif
+	amiga_c2p(chunky, destination);
 }
 
 bool amiga_display_frame(const uint32_t *pixels)
@@ -374,7 +399,7 @@ bool amiga_display_frame(const uint32_t *pixels)
 	}
 	if (!screen_buffers[0])
 	{
-		amiga_c2p(chunky, planes[0]);
+		convert_aga(planes[0]);
 		BltBitMapRastPort(&bitmaps[0], 0, TOP, window->RPort, 0, TOP, WIDTH, S32_VIDEO_HEIGHT, 0xc0);
 		WaitBlit();
 		return true;
@@ -384,7 +409,7 @@ bool amiga_display_frame(const uint32_t *pixels)
 	waiting_for_safe = false;
 
 	const unsigned next = displayed ^ 1;
-	amiga_c2p(chunky, planes[next]);
+	convert_aga(planes[next]);
 	if (ChangeScreenBuffer(screen, screen_buffers[next]))
 	{
 		displayed = next;

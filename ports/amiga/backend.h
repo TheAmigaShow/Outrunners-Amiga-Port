@@ -14,6 +14,8 @@ enum amiga_display_mode { AMIGA_AGA, AMIGA_RTG, AMIGA_P96 };
 const char *amiga_display_open(enum amiga_display_mode requested);
 const char *amiga_display_test(void);
 void amiga_display_target(bool half);
+void amiga_video_request_double(bool enabled);
+bool amiga_video_frame_double(void);
 void amiga_display_close(void);
 bool amiga_display_frame(const uint32_t *pixels);
 bool amiga_display_events(bool keys[128]);

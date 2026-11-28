@@ -39,6 +39,18 @@
 #define WIDTH   S32_VIDEO_MAX_WIDTH
 #define HEIGHT  S32_VIDEO_HEIGHT
 
+static bool requested_double, frame_double;
+
+void amiga_video_request_double(bool enabled)
+{
+	requested_double = enabled;
+}
+
+bool amiga_video_frame_double(void)
+{
+	return frame_double;
+}
+
 static void *packed_output;
 static bool packed_565, half_scenery, pair_scenery_rows;
 static s32_packed_format packed_format;
@@ -672,10 +684,10 @@ static void draw_zoomed_rows(void *context, int first, int last)
 
 	for (int y = first; y <= last; y++)
 	{
-		if (half_scenery && (y & 1)) continue;
+		if ((half_scenery || frame_double) && (y & 1)) continue;
 		const zoomed_row row = zoomed_row_at(zoomed, y);
 
-		if (half_scenery)
+		if (half_scenery || frame_double)
 		{
 			half_row(&video.layers[LAYER_NBG0 + zoomed->number], y, video.runs.lists[video.runs.list_of_row[y]],
 				zoomed->first_drawn, zoomed_pixel, &row);
@@ -862,9 +874,9 @@ static void draw_scrolled_rows(void *context, int first, int last)
 
 	for (int y = first; y <= last; y++)
 	{
-		if (half_scenery && (y & 1)) continue;
+		if ((half_scenery || frame_double) && (y & 1)) continue;
 		scrolled_row row = scrolled_row_at(scrolled, y);
-		if (half_scenery)
+		if (half_scenery || frame_double)
 		{
 			half_row(&video.layers[LAYER_NBG0 + scrolled->number], y, video.runs.lists[video.runs.list_of_row[y]],
 				scrolled->first_drawn, scrolled_pixel, &row);
@@ -1152,7 +1164,7 @@ static void draw_tile_layers(int drawn)
 	const bool sky = bit((uint32_t)drawn, LAYER_NBG0);
 	/* A second mixer or a tile observer needs the original shared layer. Windowed
 	   skies retain their clip runs. Keep ghosts on the full compositing path. */
-	const bool defer_sky = sky && !half_scenery && video.screens_shown == 1 && !s32_video_tile_observer
+	const bool defer_sky = sky && !half_scenery && !frame_double && video.screens_shown == 1 && !s32_video_tile_observer
 		&& !video.extra_used && !bit(video_register(0x02), 11);
 	if (sky && !defer_sky)
 	{
@@ -2149,7 +2161,7 @@ static const mix_layer *opaque_winner(const mixing *setup, const mix_layer **lay
 	}
 }
 
-static void mix_rows(void *context, int first_row, int last_row)
+static inline __attribute__((always_inline)) void mix_sampled_rows(void *context, int first_row, int last_row, unsigned shift)
 {
 	const mixing *setup = (const mixing *)context;
 	const int screen = setup->screen;
@@ -2163,7 +2175,8 @@ static void mix_rows(void *context, int first_row, int last_row)
 	const mix_layer (*const orders)[8] = setup->orders;
 
 	/* the sprite buffer is scanned flipped as the sprite controls say */
-	for (int y = first_row; y <= last_row; y++)
+	const int step = 1 << shift;
+	for (int y = first_row + (first_row & shift); y <= last_row; y += step)
 	{
 		const int sprite_y = bit(sprite_flips, 1) ? video.visible.bottom - (y - video.visible.top) : y;
 		const uint16_t *rows[LAYERS];
@@ -2179,7 +2192,7 @@ static void mix_rows(void *context, int first_row, int last_row)
 		rows[LAYER_BACKDROP] = video.layers[LAYER_BACKDROP].pixels[y];
 
 		const bool packed = packed_output && screen == 0 && video.visible.right == 319;
-		uint8_t *out8 = packed ? (uint8_t *)packed_output + y * 320 : NULL;
+		uint8_t *out8 = packed ? (uint8_t *)packed_output + (y >> shift) * (320 >> shift) : NULL;
 		uint16_t *out16 = packed && packed_565 ? (uint16_t *)packed_output + y * 320 : NULL;
 		const mix_layer *visible[7];
 		if (packed)
@@ -2191,7 +2204,7 @@ static void mix_rows(void *context, int first_row, int last_row)
 				if (bg->index == LAYER_BACKDROP) break;
 			}
 		}
-		for (int x = video.visible.left; x <= video.visible.right; x++, sprite_x += sprite_dx)
+		for (int x = video.visible.left; x <= video.visible.right; x += step, sprite_x += step * sprite_dx)
 		{
 			const int sprite_pixel = rows[LAYER_SPRITES][sprite_x];
 			const int group = (sprite_pixel >> grouping.shift) & grouping.mask;
@@ -2210,8 +2223,8 @@ static void mix_rows(void *context, int first_row, int last_row)
 						const uint16_t (*fade)[32] = setup->faded[winner->offsets];
 						pen = fade[0][color & 31] | fade[1][(color >> 5) & 31] | fade[2][color >> 10];
 					}
-					if (out16) out16[x] = pen;
-					else out8[x] = (uint8_t)pen;
+					if (out16) out16[x >> shift] = pen;
+					else out8[x >> shift] = (uint8_t)pen;
 					continue;
 				}
 			}
@@ -2226,8 +2239,8 @@ static void mix_rows(void *context, int first_row, int last_row)
 			{
 				if (packed)
 				{
-					if (out16) out16[x] = packed_colors[color & 0x7fff];
-					else out8[x] = (uint8_t)packed_colors[color & 0x7fff];
+					if (out16) out16[x >> shift] = packed_colors[color & 0x7fff];
+					else out8[x >> shift] = (uint8_t)packed_colors[color & 0x7fff];
 					continue;
 				}
 				video.frame[screen][y][x] = ((uint32_t)(color & 31) << 19)
@@ -2284,13 +2297,34 @@ static void mix_rows(void *context, int first_row, int last_row)
 			if (packed)
 			{
 				const unsigned pen = packed_colors[red | green << 5 | blue << 10];
-				if (out16) out16[x] = pen;
-				else out8[x] = (uint8_t)pen;
+				if (out16) out16[x >> shift] = pen;
+				else out8[x >> shift] = (uint8_t)pen;
 				continue;
 			}
 			video.frame[screen][y][x] = (uint32_t)red << 19 | (uint32_t)green << 11 | (uint32_t)blue << 3;
 		}
+		if (shift && out16)
+		{
+			for (int x = 159; x >= 0; --x)
+			{
+				const uint16_t pen = out16[x];
+				out16[2*x] = out16[2*x+1] = pen;
+			}
+			memcpy(out16 + 320, out16, 320 * sizeof(*out16));
+		}
+		else if (shift && !packed)
+		{
+			uint32_t *row = video.frame[screen][y];
+			for (int x = 0; x < 320; x += 2) row[x+1] = row[x];
+			memcpy(video.frame[screen][y+1], row, 320 * sizeof(*row));
+		}
 	}
+}
+
+static void mix_rows(void *context, int first_row, int last_row)
+{
+	if (frame_double) mix_sampled_rows(context, first_row, last_row, 1);
+	else mix_sampled_rows(context, first_row, last_row, 0);
 }
 
 /* Adjacent samples in the same tile can share its lookup. */
@@ -2745,7 +2779,7 @@ static bool draw_direct(mixing *setup, int drawn)
 	const int tiles = (1 << LAYER_NBG0) | (1 << LAYER_NBG2);
 	const int overlays = (1 << LAYER_TEXT) | (1 << LAYER_BITMAP);
 	if (!packed_output || video.screens_shown != 1 || video.visible.right != 319 ||
-		half_scenery || video.extra_used || s32_video_tile_observer ||
+		frame_double || half_scenery || video.extra_used || s32_video_tile_observer ||
 		(drawn & ~overlays) != tiles || (video_register(0x02) & ((1 << 11) | (1 << 13))) ||
 		(setup->sprite_flips & 3))
 		return false;
@@ -2804,6 +2838,7 @@ void s32_video_draw_frame(void)
 	const bool board_wide = bit(video_register(0x00), 15);
 	const int width = board_wide ? 416 : 320 + 2 * video.wide_side;
 
+	frame_double = requested_double && width == 320 && video.screens_shown == 1;
 	video.side = board_wide ? 0 : video.wide_side;
 	video.visible.left = 0;
 	video.visible.right = width - 1;

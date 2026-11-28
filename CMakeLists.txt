@@ -266,7 +266,12 @@ if(ORUNNERS_DECOMPILED AND ORUNNERS_SOUND_DECOMPILED)
 		endif()
 		add_executable(OutRunners ${AMIGA_MAIN} ports/amiga/loading.c ports/amiga/chime_trace.c ports/amiga/opening_trace.c ports/amiga/audio.c ports/amiga/music.c ports/amiga/ima.c ports/amiga/display.c ports/amiga/memory.c ${ORUNNERS_KALMS_OBJECT})
 		if(ORUNNERS_AMIGA_CPU STREQUAL "68060")
-			target_sources(OutRunners PRIVATE ports/amiga/video.c)
+			set(KALMS_DOUBLE_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/ports/amiga/c2p2x2_8_c5_gen.s)
+			set(KALMS_DOUBLE_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/kalms_double.o)
+			add_custom_command(OUTPUT ${KALMS_DOUBLE_OBJECT}
+				COMMAND ${ORUNNERS_VASM} -quiet -m68060 -Fhunk -o ${KALMS_DOUBLE_OBJECT} ${KALMS_DOUBLE_SOURCE}
+				DEPENDS ${KALMS_DOUBLE_SOURCE} VERBATIM)
+			target_sources(OutRunners PRIVATE ports/amiga/video.c ${KALMS_DOUBLE_OBJECT})
 			set_source_files_properties(ports/amiga/video.c PROPERTIES COMPILE_DEFINITIONS ORUNNERS_AMIGA)
 		endif()
 		target_link_libraries(OutRunners PRIVATE orunners_game orunners_sound m)
