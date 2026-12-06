@@ -559,7 +559,7 @@ static int run_game(int argc, char **argv)
 	char stack_probe;
 	static char data_probe;
 
-	bool pair_scenery = true, half = false, live = false, require_pcm22 = false, use_pcm16 = false;
+	bool pair_scenery = true, eager_sprites = false, half = false, live = false, require_pcm22 = false, use_pcm16 = false;
 	int8_t *bank = NULL;
 	while (argc > 1)
 	{
@@ -568,6 +568,7 @@ static int run_game(int argc, char **argv)
 		else if (!strcmp(option, "ADAPTIVE")) adaptive_pacing = true;
 		else if (!strcmp(option, "FIXEDPACE")) adaptive_pacing = false;
 		else if (!strcmp(option, "FINE")) pair_scenery = false;
+		else if (!strcmp(option, "EAGER")) eager_sprites = true;
 		else if (!strcmp(option, "OPENINGTRACE")) trace_opening = audio_stats = true;
 		else if (!strcmp(option, "CHIMETRACE")) trace_chime = audio_stats = true;
 		else if (!strcmp(option, "AUDIOSTATS")) audio_stats = true;
@@ -584,7 +585,7 @@ static int run_game(int argc, char **argv)
 	}
 	if ((require_pcm22 && use_pcm16) || argc > 5 || (argc > 1 && strcmp(argv[1], "AGA") && strcmp(argv[1], "RTG") && strcmp(argv[1], "P96")))
 	{
-		fprintf(stderr, "Usage: OutRunners [AGA|RTG|P96] [assets-directory [benchmark-script [first-frame]]] [HALF] [FINE] [ADAPTIVE|FIXEDPACE] [LIVE] [PCM22|PCM16] [AUDIOSTATS] [CHIMETRACE] [OPENINGTRACE] [FXGUARD] [MENU30|FIXEDMENU] [FX512] [AGC]\nDisplay check: OutRunners AGATEST or P96TEST\n");
+		fprintf(stderr, "Usage: OutRunners [AGA|RTG|P96] [assets-directory [benchmark-script [first-frame]]] [HALF] [FINE] [EAGER] [ADAPTIVE|FIXEDPACE] [LIVE] [PCM22|PCM16] [AUDIOSTATS] [CHIMETRACE] [OPENINGTRACE] [FXGUARD] [MENU30|FIXEDMENU] [FX512] [AGC]\nDisplay check: OutRunners AGATEST or P96TEST\n");
 		return 1;
 	}
 	if (argc > 1 && !strcmp(argv[1], "RTG")) display = AMIGA_RTG;
@@ -696,6 +697,7 @@ static int run_game(int argc, char **argv)
 		s32_video_init_graphics(assets_graphics());
 		s32_video_set_scenery_filter(roadside_frame);
 		s32_video_pair_scenery_rows(pair_scenery);
+		s32_video_defer_sprites(!eager_sprites);
 		s32_video_show_screens(1);
 		amiga_display_target(half);
 		if (benchmark_script)

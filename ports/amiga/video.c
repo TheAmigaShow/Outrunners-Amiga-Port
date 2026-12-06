@@ -56,14 +56,19 @@ static bool packed_565, half_scenery, pair_scenery_rows;
 static s32_packed_format packed_format;
 static uint16_t packed_colors[32768];
 
+static void draw_all_deferred(void);
+
 void s32_video_pair_scenery_rows(bool enabled)
 {
+	if (enabled != pair_scenery_rows)
+		draw_all_deferred();
 	pair_scenery_rows = enabled;
 }
 static bool (*scenery_filter)(uint32_t);
 
 void s32_video_set_output(void *buffer, s32_packed_format format, bool half)
 {
+	draw_all_deferred();
 	packed_output = buffer;
 	packed_format = format;
 	packed_565 = format != S32_RGB332;
@@ -181,6 +186,8 @@ static struct
 	                                                       list draws into the other */
 	int shown_sprites;
 	unsigned char dirty_rows[S32_SCREENS][2][HEIGHT];
+	int sprite_columns[S32_SCREENS][2];     /* how far from the left the buffer's rows may hold sprite pixels
+	                                           since its last erase: the erase clears that much of a row */
 	bool erase_pending[S32_SCREENS][2], marks_pending[S32_SCREENS][2];
 	uint32_t frame[S32_SCREENS][HEIGHT][WIDTH];
 	clip_runs runs;
@@ -237,10 +244,15 @@ static uint16_t mixer_register(int screen, uint32_t offset)
 	return s32_board.mixer[screen][offset / 2];
 }
 
+/* Where the sprite list and its control bytes are read from: the board's, or a deferred list's copy while
+   it is drawn late (draw_deferred) */
+static const uint8_t *sprite_list_ram = s32_board.sprite_ram;
+static const uint8_t *sprite_latched = s32_board.sprite_control_latched;
+
 static uint16_t sprite_word(uint32_t index)
 {
 	uint16_t word;
-	memcpy(&word, &s32_board.sprite_ram[(index & 0xffff) * 2], sizeof(word));
+	memcpy(&word, &sprite_list_ram[(index & 0xffff) * 2], sizeof(word));
 	return word;
 }
 
@@ -1330,6 +1342,7 @@ static sprite_art *sprite_art_cache;
 
 void s32_video_set_scenery_filter(bool (*eligible)(uint32_t))
 {
+	draw_all_deferred();
 	scenery_filter = eligible;
 	if (!eligible)
 	{
@@ -1466,7 +1479,7 @@ static int draw_sprite(uint32_t entry, int x_offset, int y_offset, const area *i
 		{ 0x3fff, 0x1fff, 0x0fff, 0x07ff },
 		{ 0x1fff, 0x0fff, 0x07ff, 0x03ff }
 	};
-	const uint8_t *latched = s32_board.sprite_control_latched;
+	const uint8_t *latched = sprite_latched;
 	const uint16_t flags = sprite_word(entry);
 	const uint16_t size = sprite_word(entry + 1);
 	const uint16_t height_word = sprite_word(entry + 2);
@@ -1742,7 +1755,7 @@ static int draw_sprite(uint32_t entry, int x_offset, int y_offset, const area *i
 static void draw_sprite_list(int number, int first_row, int last_row)
 {
 	/* (WIDE: the board's screen of 320 in the middle of a wider one, the sprites placed that much to the right) */
-	const bool board_wide = bit(s32_board.sprite_control_latched[6], 0);
+	const bool board_wide = bit(sprite_latched[6], 0);
 	const bool wide = video.wide_side != 0 && !board_wide;
 	const int side = video.sprite_side;
 	const area screen = { 0, board_wide ? 415 : 319 + 2 * side, first_row, last_row };
@@ -1750,6 +1763,14 @@ static void draw_sprite_list(int number, int first_row, int last_row)
 	area outside = { 0, -1, 0, -1 };
 	int x_offset = 0;
 	int y_offset = 0;
+
+	/* every sprite is clipped to 'screen' (draw_sprite's rows stay within 'inside') */
+	for (int each = 0; each < S32_SCREENS; each++)
+	{
+		int *columns = &video.sprite_columns[each][video.shown_sprites ^ 1];
+		if (*columns < screen.right + 1)
+			*columns = screen.right + 1;
+	}
 
 	for (int entries = 0; entries < 0x20000 / 16; entries++)
 	{
@@ -1810,30 +1831,155 @@ static void draw_sprite_list_rows(void *context, int first_row, int last_row)
 
 /* The list from its entry 'number', a band of its rows on each of the workers' threads; on this one alone
    while an observer watches the sprites (it sees them in the list's order) */
-static void draw_sprites(int number)
+static void draw_sprite_lists(int number)
 {
-	const bool wide = video.wide_side != 0 && !bit(s32_board.sprite_control_latched[6], 0);
-
-	video.sprite_side = wide ? video.wide_side : 0;
 	if (s32_video_sprite_observer != NULL)
 		draw_sprite_list(number, 0, HEIGHT - 1);
 	else
 		s32_workers_rows(draw_sprite_list_rows, &number, 0, HEIGHT - 1);
 }
 
+static void draw_sprites(int number)
+{
+	const bool wide = video.wide_side != 0 && !bit(sprite_latched[6], 0);
+
+	video.sprite_side = wide ? video.wide_side : 0;
+	draw_sprite_lists(number);
+}
+
+/* ---- sprite lists drawn when a frame shows them ----
+
+   The board's list goes into the hidden buffer at every sprite swap, and that buffer is shown from the
+   next swap on. A frame the port does not draw (a skipped draw, a 50 Hz display) never reads it, and the
+   swap after next erases it. So the list's entries the drawing reads (the walk below follows the same
+   commands draw_sprite_list does), the control bytes and the sprite side are kept, and the list is drawn
+   into its buffer only when something reads that buffer: a frame, an overlay, or another list drawn on
+   top of it. An erase of the buffer first drops the list. The pixels are the ones drawing it at once
+   gives: the same entries, control bytes and settings (every setting that changes the drawing draws the
+   kept lists first). A list with sprites taken from sprite RAM itself, or too long to keep, is drawn at
+   once, as are all lists while the extra palette's marks or a sprite observer are in use. */
+
+enum { DEFERRED_WORDS = 8192 };
+
+typedef struct deferred_list
+{
+	bool pending;
+	int sprite_side;
+	uint8_t latched[sizeof(s32_board.sprite_control_latched)];
+	int count;
+	uint32_t words[DEFERRED_WORDS];     /* a word's index << 16 | its value */
+} deferred_list;
+
+static bool defer_lists = true;
+static deferred_list deferred[2];       /* by the buffer it draws into */
+static uint8_t deferred_ram[S32_SPRITE_RAM_SIZE];
+
+static bool keep_words(deferred_list *list, uint32_t first, int count)
+{
+	if (list->count + count > DEFERRED_WORDS)
+		return false;
+	for (int index = 0; index < count; index++)
+	{
+		const uint32_t at = (first + (uint32_t)index) & 0xffff;
+		list->words[list->count++] = at << 16 | sprite_word(at);
+	}
+	return true;
+}
+
+/* Keeps what drawing the board's list from entry 'number' reads; false where it cannot be kept */
+static bool keep_list(deferred_list *list, int number)
+{
+	list->count = 0;
+	for (int entries = 0; entries < 0x20000 / 16; entries++)
+	{
+		const uint32_t entry = 8 * (uint32_t)(number & 0x1fff);
+		const uint16_t command = sprite_word(entry);
+
+		if (!keep_words(list, entry, 8))
+			return false;
+		switch (command >> 14)
+		{
+			case 0:
+			{
+				const bool table_inline = bit(command, 12);
+				if (bit(command, 10))
+					return false;    /* (graphics in sprite RAM) */
+				if (bit(command, 13) &&
+					!keep_words(list, table_inline ? entry + 8 : 8 * (uint32_t)(sprite_word(entry + 7) & 0x1fff), 16))
+					return false;
+				number += 1 + ((bit(command, 13) && table_inline) ? 2 : 0);
+				break;
+			}
+			case 1:
+				number++;
+				break;
+			case 2:
+				number = command & 0x1fff;
+				break;
+			default:
+				return true;
+		}
+	}
+	return true;
+}
+
+/* Draws the list kept for 'bank' into it */
+static void draw_deferred(int bank)
+{
+	deferred_list *list = &deferred[bank];
+	if (!list->pending)
+		return;
+	list->pending = false;
+	for (int index = 0; index < list->count; index++)
+	{
+		const uint16_t value = (uint16_t)list->words[index];
+		memcpy(&deferred_ram[(list->words[index] >> 16) * 2], &value, sizeof(value));
+	}
+	const int shown = video.shown_sprites;
+	video.shown_sprites = bank ^ 1;    /* (a list draws into the buffer not shown) */
+	video.sprite_side = list->sprite_side;
+	sprite_list_ram = deferred_ram;
+	sprite_latched = list->latched;
+	draw_sprite_lists(0);
+	sprite_list_ram = s32_board.sprite_ram;
+	sprite_latched = s32_board.sprite_control_latched;
+	video.shown_sprites = shown;
+}
+
+static void draw_all_deferred(void)
+{
+	draw_deferred(0);
+	draw_deferred(1);
+}
+
+void s32_video_defer_sprites(bool enabled)
+{
+	draw_all_deferred();
+	defer_lists = enabled;
+}
+
+/* Clears the rows sprites touched since the last erase, as far as they reach: the columns past
+   sprite_columns still hold the 0xffff the erase before left (the buffers start all dirty, the whole width) */
 static void erase_sprite_bank(int screen, int bank, bool marks)
 {
 	unsigned char *dirty = video.dirty_rows[screen][bank];
+	const int columns = video.sprite_columns[screen][bank];
 	for (int row = 0; row < HEIGHT;)
 	{
 		while (row < HEIGHT && !dirty[row]) ++row;
 		const int first = row;
 		while (row < HEIGHT && dirty[row]) ++row;
-		if (row > first)
+		if (row == first || columns <= 0)
+			continue;
+		if (columns >= WIDTH)
 			memset(video.sprites[screen][bank][first], 0xff,
 				(size_t)(row - first) * sizeof(video.sprites[screen][bank][0]));
+		else
+			for (int each = first; each < row; each++)
+				memset(video.sprites[screen][bank][each], 0xff, (size_t)columns * sizeof(uint16_t));
 	}
 	memset(dirty, 0, HEIGHT);
+	video.sprite_columns[screen][bank] = 0;
 	if (marks) memset(video.extra_pixels[screen][bank], 0, sizeof(video.extra_pixels[screen][bank]));
 }
 
@@ -1851,6 +1997,8 @@ static void apply_pending_erase(int screen, int bank)
 void s32_video_sprites(bool erase, bool draw)
 {
 	if (erase)
+		deferred[video.shown_sprites].pending = false;    /* (its pixels would go now) */
+	if (erase)
 		for (int screen = 0; screen < S32_SCREENS; screen++)
 		{
 			const int bank = video.shown_sprites;
@@ -1865,7 +2013,18 @@ void s32_video_sprites(bool erase, bool draw)
 	if (draw)
 	{
 		video.shown_sprites ^= 1;
-		draw_sprites(0);
+		const int bank = video.shown_sprites ^ 1;
+		draw_deferred(bank);    /* (an earlier list in the same buffer goes first) */
+		deferred_list *list = &deferred[bank];
+		if (defer_lists && !video.extra_used && s32_video_sprite_observer == NULL && keep_list(list, 0))
+		{
+			const bool wide = video.wide_side != 0 && !bit(s32_board.sprite_control_latched[6], 0);
+			list->sprite_side = wide ? video.wide_side : 0;
+			memcpy(list->latched, s32_board.sprite_control_latched, sizeof(list->latched));
+			list->pending = true;
+		}
+		else
+			draw_sprites(0);
 	}
 }
 
@@ -1883,6 +2042,7 @@ void s32_video_overlay_sprites(const uint8_t *list, size_t size)
 
 	if (size > sizeof(sprite_ram_saved))
 		size = sizeof(sprite_ram_saved);
+	draw_all_deferred();
 	if (!overlay_on)
 		for (int screen = 0; screen < S32_SCREENS; screen++)
 		{
@@ -1902,11 +2062,13 @@ void s32_video_overlay_end(void)
 {
 	if (!overlay_on)
 		return;
+	draw_all_deferred();
 	overlay_on = false;
 	for (int screen = 0; screen < S32_SCREENS; screen++)
 	{
 		apply_pending_erase(screen, video.shown_sprites);
 		memset(video.dirty_rows[screen][video.shown_sprites], 1, HEIGHT);
+		video.sprite_columns[screen][video.shown_sprites] = WIDTH;
 		memcpy(video.sprites[screen][video.shown_sprites], overlay_saved[screen], sizeof(overlay_saved[screen]));
 	}
 }
@@ -2838,6 +3000,7 @@ void s32_video_draw_frame(void)
 	const bool board_wide = bit(video_register(0x00), 15);
 	const int width = board_wide ? 416 : 320 + 2 * video.wide_side;
 
+	draw_deferred(video.shown_sprites);
 	frame_double = requested_double && width == 320 && video.screens_shown == 1;
 	video.side = board_wide ? 0 : video.wide_side;
 	video.visible.left = 0;
@@ -2889,6 +3052,8 @@ void s32_video_draw_frame(void)
 
 void s32_video_show_screens(int screens)
 {
+	if (screens != video.screens_shown)
+		draw_all_deferred();
 	/* A port may switch cabinets after an erase-only or draw-only event. */
 	for (int screen = 0; screen < S32_SCREENS; screen++)
 		if (bit((unsigned)(screens & ~video.screens_shown), screen))
@@ -2905,8 +3070,11 @@ void s32_video_init_graphics(const s32_graphics *graphics)
 	const uint32_t sprite_rom_words = video.sprite_rom_words;
 
 	memset(&video, 0, sizeof(video));
+	deferred[0].pending = deferred[1].pending = false;
 	/* The initial zero-filled banks have never been erased to transparent. */
 	memset(video.dirty_rows, 1, sizeof(video.dirty_rows));
+	for (int screen = 0; screen < S32_SCREENS; screen++)
+		video.sprite_columns[screen][0] = video.sprite_columns[screen][1] = WIDTH;
 	scenery_filter = NULL;
 	s32_video_set_output(NULL, S32_RGB332, false);
 	video.screens_shown = (1 << S32_SCREENS) - 1;
@@ -2976,6 +3144,8 @@ const uint32_t *s32_video_frame(int screen, int *width)
 
 void s32_video_use_extra_palette(bool used)
 {
+	if (used != video.extra_used)
+		draw_all_deferred();
 	video.extra_used = used;
 }
 
@@ -2987,6 +3157,7 @@ void s32_video_extra_colour(int screen, uint32_t index, uint16_t colour)
 
 void s32_video_set_wide_side(int side)
 {
+	draw_all_deferred();
 	video.wide_side = side < 0 ? 0 : (side > S32_VIDEO_WIDE_SIDE_MOST ? S32_VIDEO_WIDE_SIDE_MOST : side);
 }
 
