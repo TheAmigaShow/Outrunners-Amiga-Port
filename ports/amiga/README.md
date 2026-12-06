@@ -136,6 +136,14 @@ bitmap overlays retain their native resolution. The default uses full-resolution
 scenery on both processors. Add `FINE` to sample every vertical row of large
 roadside sprites. Removing the switch restores the faster default.
 
+Each sprite list is drawn only when a frame shows it. A tick whose picture is
+skipped (`ADAPTIVE`, `FXGUARD`, `MENU30`, a fade) no longer pays for sprites
+nobody sees. The game keeps a copy of the list's entries and sprite control
+bytes, and the picture is the same as drawing the list at once. Add `EAGER` to
+draw every list immediately, as earlier builds did, for a comparison. The
+sprite erase clears only the columns sprites can reach: 320 on the Amiga
+instead of the 536 the widest desktop picture needs.
+
 ```
 OutRunners AGA assets
 OutRunners RTG assets HALF
@@ -336,7 +344,7 @@ In single-screen full-resolution racing scenes with two unclipped tilemaps and
 empty text and bitmap layers, the renderer uses a 640-byte scratch row for the
 road, samples the sky where visible, and writes the winning road, sky or sprite
 colour into the packed Fast RAM surface. Sprites retain their arcade double
-buffers and priority. For a band of repeating opaque sky at the top of the picture,
+buffers and priority. Deferred sprite lists use about 192 KiB of Fast RAM. For a band of repeating opaque sky at the top of the picture,
 the renderer averages each source scanline's colours in the current arcade
 palette and reuses that shade across the exposed sky. This removes horizontal
 dither. Vertical scrolling, zoom and palette changes still move or recolour the

@@ -55,6 +55,10 @@ void s32_video_set_scenery_filter(bool (*eligible)(uint32_t));
 /* Duplicate vertically sampled rows on large sprites accepted by the scenery filter. */
 void s32_video_pair_scenery_rows(bool enabled);
 
+/* Amiga renderer: draw each sprite list only when a frame shows its buffer (the default), the same pixels
+   as drawing it at the swap; false draws every list at its swap, as before (a comparison) */
+void s32_video_defer_sprites(bool enabled);
+
 /* The same from the chips' images, for the tools that read the ROM set (the reference, the scaffold): the
    tile ROM (16x16 tiles, 128 bytes each) and the sprite ROMs (32-bit words, big endian), as game/data.h
    holds them; the video takes the tiles' pens out of the image and reads the sprites' words in it */
