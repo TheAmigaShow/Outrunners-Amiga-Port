@@ -1571,22 +1571,21 @@ static inline void mapped_sprite_row(uint16_t *dst, const sprite_columns *map, u
 	}
 }
 
-/* The words of a sprite row that can draw, first to one past the last: a word of only pen 0 draws nothing,
-   and with end codes nothing past the word that ends the row draws. Kept by the row's place, width and end
-   pen in a small table, so a graphic's rows are looked at once while it stays in use, and the mapped rows
-   leave out the columns of transparent words at either edge. (Word by word: the pixels a row draws are
-   the same.) */
+/* The pixels of a sprite row that can draw, first to one past the last: a pen 0 draws nothing, and with
+   end codes nothing past the word that ends the row draws. Kept by the row's place, width and end pen in
+   a small table, so a graphic's rows are looked at once while it stays in use, and the mapped rows leave
+   out the columns of the transparent pixels at either edge. (The pixels a row draws are the same.) */
 enum { EXTENT_SLOTS = 2048 };
 typedef struct row_extent
 {
 	uint32_t place;             /* bank and word address */
 	uint8_t words;              /* the row's width in words; 0: unused */
 	uint8_t end_pen;
-	uint8_t first, last;
+	uint16_t first, last;       /* source pixels */
 } row_extent;
 static row_extent row_extents[EXTENT_SLOTS];
 
-static bool row_words_drawn(uint32_t place, unsigned width, unsigned end_pen, unsigned mask, unsigned *first, unsigned *last)
+static bool row_pixels_drawn(uint32_t place, unsigned width, unsigned end_pen, int bits, unsigned *first, unsigned *last)
 {
 	row_extent *slot = &row_extents[(place ^ (place >> 11) ^ (place >> 22)) & (EXTENT_SLOTS - 1)];
 	if (slot->place != place || slot->words != width || slot->end_pen != end_pen)
@@ -1594,6 +1593,7 @@ static bool row_words_drawn(uint32_t place, unsigned width, unsigned end_pen, un
 		const uint32_t *words = video.graphics.sprite_span ? video.graphics.sprite_span(place, width) : NULL;
 		if (!words)
 			return false;
+		const unsigned mask = (1u << bits) - 1, per_word = 32u / (unsigned)bits;
 		unsigned limit = width;
 		if (end_pen)
 			for (unsigned end = 0; end < width; end++)
@@ -1602,32 +1602,59 @@ static bool row_words_drawn(uint32_t place, unsigned width, unsigned end_pen, un
 					limit = end + 1;
 					break;
 				}
+		/* (with end codes, the end pen at either edge of a word is never drawn: as pen 0 here) */
+		const uint32_t high = (uint32_t)mask << (32 - bits);
+#define DRAWN_WORD(w) (end_pen ? (w) & ~(((w) & mask) == mask ? mask : 0u) & ~(((w) & high) == high ? high : 0u) : (w))
 		unsigned a = 0, b = limit;
-		while (a < b && !words[a]) a++;
-		while (b > a && !words[b - 1]) b--;
+		while (a < b && !DRAWN_WORD(words[a])) a++;
+		while (b > a && !DRAWN_WORD(words[b - 1])) b--;
+		unsigned first_pixel = a * per_word, last_pixel = b * per_word;
+		if (a < b)
+		{
+			/* (the first word's leading pens 0, the last one's trailing pens 0: high pen first in a word) */
+			for (uint32_t word = DRAWN_WORD(words[a]); !(word >> (32 - bits)); word <<= bits) first_pixel++;
+			for (uint32_t word = DRAWN_WORD(words[b - 1]); !(word & mask); word >>= bits) last_pixel--;
+		}
+#undef DRAWN_WORD
 		slot->place = place;
 		slot->words = (uint8_t)width;
 		slot->end_pen = (uint8_t)end_pen;
-		slot->first = (uint8_t)a;
-		slot->last = (uint8_t)b;
+		slot->first = (uint16_t)first_pixel;
+		slot->last = (uint16_t)last_pixel;
 	}
 	*first = slot->first;
 	*last = slot->last;
 	return true;
 }
 
-/* A mapped row (no table, not paired) through only its columns whose words can draw. 'from' holds, for
-   each word w of the row, the first column whose word is w or later. False: the row's words are not in
-   one span, for mapped_sprite_row to walk. */
-static bool trimmed_sprite_row(uint16_t *dst, const sprite_columns *map, const uint16_t *from, unsigned width,
+/* The first of a mapped row's columns whose source pixel is 'pixel' or later (the columns' pixels only go
+   up): a search of the map, no division */
+static int first_column(const sprite_columns *map, unsigned pixel, int bits)
+{
+	const int word_shift = bits == 8 ? 2 : 3, pen_shift = bits == 8 ? 3 : 2;
+	int low = 0, high = map->count;
+	while (low < high)
+	{
+		const int middle = (low + high) >> 1;
+		const unsigned at = ((unsigned)map->word[middle] << word_shift) + ((unsigned)(32 - bits - map->shift[middle]) >> pen_shift);
+		if (at < pixel) low = middle + 1;
+		else high = middle;
+	}
+	return low;
+}
+
+/* A mapped row (no table, not paired) through only its columns whose pixels can draw. False: the row's
+   words are not in one span, for mapped_sprite_row to walk. */
+static bool trimmed_sprite_row(uint16_t *dst, const sprite_columns *map, unsigned width,
 	uint32_t base, uint32_t address, int x, int dx, int bits, int end_pen, int color)
 {
 	const unsigned mask = (1u << bits) - 1;
 	const uint32_t place = base | (address & 0xfffff);
 	unsigned first, last;
-	if (!row_words_drawn(place, width, (unsigned)end_pen, mask, &first, &last))
+	if (!row_pixels_drawn(place, width, (unsigned)end_pen, bits, &first, &last))
 		return false;
-	const int start = from[first], stop = from[last];
+	const int start = first < last ? first_column(map, first, bits) : 0;
+	const int stop = first < last ? first_column(map, last, bits) : 0;
 	VCOUNT(10, map->count - (start < stop ? stop - start : 0));    /* (tests: the columns left out) */
 	if (start >= stop)
 		return true;
@@ -1876,16 +1903,9 @@ static int draw_sprite(uint32_t entry, int x_offset, int y_offset, const area *i
 			}
 			return taken;
 		}
-		/* A mapped sprite without a table: its rows leave out the columns of their transparent edge words
-		   (trimmed_sprite_row); from[w], the first column whose word is w or later */
-		uint16_t from[64];
-		const bool trim = reuse && !art && !paired && !pens && source_width < 64 && s32_workers_count() == 0;
-		if (trim)
-			for (int w = 0, i = 0; w <= source_width; w++)
-			{
-				while (i < map.count && map.word[i] < w) i++;
-				from[w] = (uint16_t)i;
-			}
+		/* A mapped sprite without a table: its rows leave out the columns of their transparent edge pixels
+		   (trimmed_sprite_row) */
+		const bool trim = reuse && !art && !paired && !pens && s32_workers_count() == 0;
 		uint16_t runs[WIDTH + 1];
 		int run_count = 0;
 		bool cached = false;
@@ -1905,7 +1925,7 @@ static int draw_sprite(uint32_t entry, int x_offset, int y_offset, const area *i
 				else if (paired)
 					mapped_sprite_row(repeat ? cache : dst, &map, bank << 20, address, start,
 						x_delta, bits, end_pen, sprite.color, true, visible_width / 2, NULL, NULL);
-				else if (reuse && !(trim && trimmed_sprite_row(repeat ? cache : dst, &map, from, (unsigned)source_width,
+				else if (reuse && !(trim && trimmed_sprite_row(repeat ? cache : dst, &map, (unsigned)source_width,
 						bank << 20, address, start, x_delta, bits, end_pen, sprite.color)))
 					mapped_sprite_row(repeat ? cache : dst, &map, bank << 20, address, start,
 						x_delta, bits, end_pen, sprite.color, false, 0, NULL, pens);
