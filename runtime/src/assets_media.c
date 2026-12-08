@@ -388,42 +388,50 @@ static int load_prepared(const char *folder, uint64_t key)
 	return loaded;
 }
 
-/* The blocks' words into the prepared file: written beside it, then put in its place, so a failed write
-   leaves no half file. A disk that is full or write-protected only costs the next load its speed. */
-static int save_prepared(const char *folder, uint64_t key)
+/* The blocks' words into the prepared file, written in place: the key goes in as its complement first and
+   is put right only once every block is in, so a file the write left half done never matches a load's key.
+   (No file written beside it and renamed: a folder another program watches, such as a synced one on the
+   machine an emulator or a network share reads it from, may hold the new file open and refuse the rename.)
+   A disk that is full or write-protected only costs the next load its speed. NULL when saved, else the step
+   that failed, with the error in 'error'. */
+static const char *save_prepared(const char *folder, uint64_t key, int *error)
 {
-	char final_path[1024], temporary_path[1024];
+	char path[1024];
 	const uint32_t format = PREPARED_FORMAT, order = PREPARED_ORDER, count = (uint32_t)sprite_block_count;
+	const uint64_t unfinished = ~key;
+	const char *failed = NULL;
 	FILE *output;
-	int written;
 
-	snprintf(final_path, sizeof(final_path), "%s", assets_path(folder, "sprites/prepared.bin"));
-	snprintf(temporary_path, sizeof(temporary_path), "%s", assets_path(folder, "sprites/prepared.tmp"));
-	if (!(output = fopen(temporary_path, "wb")))
-		return 0;
-	written = fwrite(PREPARED_MAGIC, 1, 8, output) == 8 && fwrite(&format, sizeof(format), 1, output) == 1
-		&& fwrite(&order, sizeof(order), 1, output) == 1 && fwrite(&key, sizeof(key), 1, output) == 1
-		&& fwrite(&count, sizeof(count), 1, output) == 1;
-	for (size_t block = 0; written && block < sprite_block_count; block++)
+	snprintf(path, sizeof(path), "%s", assets_path(folder, "sprites/prepared.bin"));
+	errno = 0;
+	if (!(output = fopen(path, "wb")))
+	{
+		*error = errno;
+		return "create";
+	}
+	if (!(fwrite(PREPARED_MAGIC, 1, 8, output) == 8 && fwrite(&format, sizeof(format), 1, output) == 1
+		&& fwrite(&order, sizeof(order), 1, output) == 1 && fwrite(&unfinished, sizeof(unfinished), 1, output) == 1
+		&& fwrite(&count, sizeof(count), 1, output) == 1))
+		failed = "write";
+	for (size_t block = 0; !failed && block < sprite_block_count; block++)
 	{
 		const uint32_t place[2] = { sprite_blocks[block].first, sprite_blocks[block].count };
 
-		written = fwrite(place, sizeof(place), 1, output) == 1
-			&& fwrite(sprite_blocks[block].words, 4, sprite_blocks[block].count, output) == sprite_blocks[block].count;
+		if (fwrite(place, sizeof(place), 1, output) != 1
+			|| fwrite(sprite_blocks[block].words, 4, sprite_blocks[block].count, output) != sprite_blocks[block].count)
+			failed = "write";
 	}
-	written = fclose(output) == 0 && written;
-	if (!written)
+	if (!failed && (fseek(output, 16, SEEK_SET) != 0 || fwrite(&key, sizeof(key), 1, output) != 1))
+		failed = "finish";
+	*error = errno;
+	if (fclose(output) != 0 && !failed)
 	{
-		remove(temporary_path);
-		return 0;
+		failed = "close";
+		*error = errno;
 	}
-	remove(final_path);
-	if (rename(temporary_path, final_path) != 0)
-	{
-		remove(temporary_path);
-		return 0;
-	}
-	return 1;
+	if (failed)
+		remove(path);
+	return failed;
 }
 
 int assets_read_sprites(const char *folder, void (*progress)(const char *))
@@ -564,9 +572,18 @@ int assets_read_sprites(const char *folder, void (*progress)(const char *))
 	}
 	if (read && !prepared && keep_prepared)
 	{
+		const char *failed;
+		int error = 0;
+
 		if (progress) progress("Saving prepared sprites");
-		if (!save_prepared(folder, key) && progress)
-			progress("Prepared sprites not saved: the next load prepares them again");
+		if ((failed = save_prepared(folder, key, &error)) != NULL && progress)
+		{
+			char message[160];
+
+			snprintf(message, sizeof(message), "Prepared sprites not saved (%s failed, error %d: %s): the next load "
+				"prepares them again", failed, error, error ? strerror(error) : "none given");
+			progress(message);
+		}
 	}
 	free(pieces);
 	free(names);
