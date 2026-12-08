@@ -605,6 +605,7 @@ static int run_game(int argc, char **argv)
 		else if (!strcmp(option, "MENU30")) menu30 = true;
 #ifdef ORUNNERS_PROFILE
 		else if (!strcmp(option, "DOUBLE")) amiga_video_request_double(true);
+		else if (!strcmp(option, "CMIXER")) amiga_video_use_c_mixer(true);
 #endif
 		else if (!strcmp(option, "LIVE")) live = true;
 		else if (!strcmp(option, "PCM22")) require_pcm22 = true;

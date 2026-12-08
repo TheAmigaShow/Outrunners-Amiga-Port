@@ -230,7 +230,7 @@ void amiga_profile_report(const char *const *scene_names, const char *display)
 {
 	if (!running) return;
 	running = false;
-	printf("\nProfile: %s\n", display);
+	printf("\nProfile: %s; mixer loops in %s\n", display, amiga_video_c_mixer() ? "C" : "68k assembly");
 	const double reads = all.ticks ? (double)(all_switches + all.ticks) / (double)all.ticks : 0.0;
 	printf("Profile: EClock %lu Hz; one timing read %.2f us; %.1f reads a tick, about %.2f ms a tick of profiling overhead\n",
 		(unsigned long)clock_hz, read_cost_us, reads, reads * read_cost_us / 1000.0);
