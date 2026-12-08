@@ -100,8 +100,15 @@ static void frame_done(void)
 		program_stop();
 }
 
+#ifdef HAVE_DIRECT_COUNT
+static void no_pump(void) {}    /* (DOUBLE_PUMP: draw as with the real-time sound clock, in bands) */
+#endif
+
 int main(int argc, char **argv)
 {
+#ifdef HAVE_DIRECT_COUNT
+	if (getenv("DOUBLE_PUMP")) s32_video_pump = no_pump;
+#endif
 	if (argc != 5)
 	{
 		fputs("Usage: double_check ASSETS SCRIPT 565|332 HASHES-FILE\n", stderr);

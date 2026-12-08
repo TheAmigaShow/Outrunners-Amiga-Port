@@ -27,6 +27,8 @@ enum { FX_RECOVERY_NORMAL = 768, FX_RECOVERY_SHORT = 512 };
 enum { RACE_START_DRIVING_TICKS = 300 };
 bool amiga_music_effects_below(unsigned blocks);
 bool amiga_music_effects_low(void);
+unsigned amiga_music_effects_lead(void);
+void amiga_music_plain_gaps(bool plain);
 int amiga_music_start(const char *assets, unsigned recovery_frames, bool auto_gain);
 bool amiga_music_effects(const int32_t *samples, size_t frames);
 void amiga_music_close(void);
@@ -38,6 +40,9 @@ struct amiga_audio_stats {
 	/* Only the producer updates delivery timing. */
 	uint32_t delivery_intervals, late_deliveries;
 	uint64_t delivery_ticks, longest_delivery_ticks;
+	/* The AHI writer: the effects ready (frames) as each block is mixed, and the blocks that found too few */
+	uint32_t lead_min, lead_blocks, underruns;
+	uint64_t lead_sum;
 };
 void amiga_audio_delivery(struct amiga_audio_stats *row);
 /* Selected by the game task. The AHI writer owns the output counters. */

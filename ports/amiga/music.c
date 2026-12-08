@@ -14,7 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { PAGE = 8192, AUDIO_FRAMES = 512, RING = 2048, FADE = 32 };
+enum { PAGE = 8192, AUDIO_FRAMES = 512, RING = 4096, FADE = 32 };
 typedef struct { ULONG offset, frames, loop; } Track;
 static Track tracks[MUSIC_TRACKS];
 static char filename[1024];
@@ -45,6 +45,7 @@ static int makeup_gain = GAIN_UNITY;
 static unsigned restart_frames = FX_RECOVERY_NORMAL;
 static volatile bool recovering, producer_waiting;
 static int32_t last_effect, fade_from;
+static bool plain_gaps;      /* amiga_music_plain_gaps: a gap is silence, with no hold, ramp or recovery wait */
 static unsigned fade_left;
 
 /* Normal contiguous blocks are mixed straight from the ring. Only wraparound
@@ -53,6 +54,16 @@ static const int32_t *effect_block(unsigned first, unsigned take, int32_t *scrat
 {
 	unsigned at = first & (RING - 1);
 	const int32_t *samples = effects + at;
+	if (plain_gaps)
+	{
+		if (take == AUDIO_FRAMES && at + take <= RING) return samples;
+		unsigned first_part = RING - at;
+		if (first_part > take) first_part = take;
+		memcpy(scratch, samples, first_part * sizeof(*scratch));
+		memcpy(scratch + first_part, effects, (take - first_part) * sizeof(*scratch));
+		for (unsigned i = take; i < AUDIO_FRAMES; ++i) scratch[i] = 0;
+		return scratch;
+	}
 	if (take == AUDIO_FRAMES && at + take <= RING && !recovering)
 	{
 		last_effect = samples[take - 1];
@@ -208,6 +219,14 @@ static bool fill_audio(void)
 	const int block_gain = makeup_gain;
 	const unsigned first = consumed;
 	const unsigned ready = produced - first;
+	struct amiga_audio_stats *const lead_row = amiga_audio_stats_row;
+	if (lead_row)
+	{
+		if (!lead_row->lead_blocks || ready < lead_row->lead_min) lead_row->lead_min = ready;
+		lead_row->lead_sum += ready;
+		lead_row->lead_blocks++;
+		lead_row->underruns += ready < AUDIO_FRAMES;
+	}
 	const enum chime_phase phase = chime_phase;
 	unsigned take = ready;
 	/* Rebuild a small lead after an underrun. Let a blocked producer drain
@@ -358,6 +377,17 @@ int amiga_music_start(const char *assets, unsigned recovery_frames, bool auto_ga
 bool amiga_music_effects_below(unsigned blocks)
 {
 	return produced - consumed < AUDIO_FRAMES * blocks;
+}
+
+unsigned amiga_music_effects_lead(void)
+{
+	return produced - consumed;
+}
+
+void amiga_music_plain_gaps(bool plain)
+{
+	plain_gaps = plain;
+	if (plain) restart_frames = 0;
 }
 
 bool amiga_music_effects_low(void)

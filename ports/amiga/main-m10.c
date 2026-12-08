@@ -92,6 +92,43 @@ static enum audio_scene current_audio_scene(void)
 	return OTHER;
 }
 
+/* The real-time sound clock (the default with streamed music; TICKSOUND keeps the old one). The sound
+   program and chips run as far as AHI needs, one emulated frame of sound at a time, the same frames and
+   the same code as in step with the game, from wherever the game is: its sound commands take effect
+   when it gives them. The board's s32_wait no longer moves the sound on; this does, between the game's
+   ticks and while a frame is being drawn, so drawing waits for sound and never the other way round. */
+static bool tick_sound, rt_sound, rt_pumping, rt_failed;
+static void (*rt_time_passes)(uint64_t);
+static uint64_t rt_frame;
+enum { RT_LEAD = 1280 };    /* effects frames kept ready: 58 ms at 22050 Hz, more than two AHI blocks */
+extern void (*s32_video_pump)(void);    /* (video.c) */
+
+static void sound_pump(void)
+{
+	if (!rt_sound || rt_pumping || rt_failed) return;
+	rt_pumping = true;
+	while (amiga_music_effects_lead() < RT_LEAD)
+	{
+		const uint64_t until = s32_frame_start(++rt_frame);
+		if (rt_time_passes) rt_time_passes(until);
+		sound_chips_end_frame(until);
+		size_t count;
+		bool queued;
+		{
+		S32_PROFILE_ENTER(S32_PROFILE_EFFECTS);
+		const int32_t *mix = sound_chips_wide_mix(&count);
+		queued = amiga_music_effects(mix, count);
+		S32_PROFILE_LEAVE();
+		}
+		if (!queued)
+		{
+			rt_failed = true;
+			break;
+		}
+	}
+	rt_pumping = false;
+}
+
 static bool effects_need_time(enum audio_scene scene)
 {
 	if (scene == START_GRID || scene == ROUTE_MAP)
@@ -226,7 +263,27 @@ static void print_audio_stats(void)
 			printf("FXGUARD %s: %u of %u eligible draws skipped\n", names[i],
 				guard_stats[i].skipped, guard_stats[i].ticks);
 	}
-	if (streaming) printf("Effects recovery threshold: %u frames\n", recovery_frames);
+	if (rt_sound)
+	{
+		printf("Sound clock: real time (sound program and chips run as AHI needs them; TICKSOUND for game ticks), %u effects frames kept ready\n",
+			(unsigned)RT_LEAD);
+	}
+	else if (streaming)
+	{
+		printf("Sound clock: game ticks\n");
+		printf("Effects recovery threshold: %u frames\n", recovery_frames);
+	}
+	if (streaming)
+	{
+		/* underruns: AHI blocks that found fewer effects frames ready than a block (512) */
+		puts("scene,effects_blocks,underruns,lead_min_frames,lead_avg_frames");
+		for (unsigned i = 0; i < AUDIO_SCENES; ++i)
+		{
+			const struct amiga_audio_stats *row = &audio_rows[i];
+			printf("%s,%lu,%lu,%lu,%lu\n", names[i], (unsigned long)row->lead_blocks, (unsigned long)row->underruns,
+				(unsigned long)row->lead_min, row->lead_blocks ? (unsigned long)(row->lead_sum / row->lead_blocks) : 0ul);
+		}
+	}
 	printf("Automatic gain: %s\n", auto_gain && streaming ? "on" : "off");
 	puts("scene,ahi_writes,output_frames,ahi_drains,fx_short_blocks,fx_missing_frames,fx_held_frames,peak_dBFS,rms_dBFS,fx_intervals,fx_mean_ms,fx_max_ms,fx_over_block");
 	for (unsigned i = 0; i < AUDIO_SCENES; ++i)
@@ -335,6 +392,7 @@ static void pace(uint64_t now)
 	/* Ignore sub-field jitter. Revisit the decision after every real tick. */
 	late_draw = adaptive_pacing && late >= period / 2;
 	audio_behind = catch_up && late > period / 4;
+	sound_pump();
 	if (now < deadline)
 	{
 		timer_io->tr_node.io_Command = TR_ADDREQUEST;
@@ -451,7 +509,7 @@ static void frame_done(void)
 	const unsigned sound_start = profile || benchmark_script ? opening_clock() : 0;
 	if (s32_board.time_passes)
 		s32_board.time_passes(s32_board.cycles);
-	sound_chips_end_frame(s32_board.cycles);
+	if (!rt_sound) sound_chips_end_frame(s32_board.cycles);
 	if (profile) opening_work_done(OPEN_SOUND_END, sound_start);
 	const unsigned number = benchmark_script ? (unsigned)(program_frames() - 1) : 0;
 	if (benchmark_script && number < bench_first - 7)
@@ -466,6 +524,12 @@ static void frame_done(void)
 	if (audio_stats)
 		amiga_audio_stats_row = &audio_rows[current_audio_scene()];
 	bool queued;
+	if (rt_sound)
+	{
+		sound_pump();
+		queued = !rt_failed;
+	}
+	else
 	{
 	S32_PROFILE_ENTER(S32_PROFILE_EFFECTS);
 	if (streaming)
@@ -600,6 +664,7 @@ static int run_game(int argc, char **argv)
 		else if (!strcmp(option, "AUDIOSTATS")) audio_stats = true;
 		else if (!strcmp(option, "AGC")) auto_gain = true;
 		else if (!strcmp(option, "FXGUARD")) fx_guard = true;
+		else if (!strcmp(option, "TICKSOUND")) tick_sound = true;
 		else if (!strcmp(option, "FX512")) recovery_frames = FX_RECOVERY_SHORT;
 		else if (!strcmp(option, "FIXEDMENU")) fixed_menu = menu30 = true;
 		else if (!strcmp(option, "MENU30")) menu30 = true;
@@ -615,7 +680,7 @@ static int run_game(int argc, char **argv)
 	}
 	if ((require_pcm22 && use_pcm16) || argc > 5 || (argc > 1 && strcmp(argv[1], "AGA") && strcmp(argv[1], "RTG") && strcmp(argv[1], "P96")))
 	{
-		fprintf(stderr, "Usage: OutRunners [AGA|RTG|P96] [assets-directory [benchmark-script [first-frame]]] [HALF] [FINE] [EAGER] [ADAPTIVE|FIXEDPACE] [LIVE] [PCM22|PCM16] [AUDIOSTATS] [CHIMETRACE] [OPENINGTRACE] [FXGUARD] [MENU30|FIXEDMENU] [FX512] [AGC]\nDisplay check: OutRunners AGATEST or P96TEST\n");
+		fprintf(stderr, "Usage: OutRunners [AGA|RTG|P96] [assets-directory [benchmark-script [first-frame]]] [HALF] [FINE] [EAGER] [ADAPTIVE|FIXEDPACE] [LIVE] [PCM22|PCM16] [AUDIOSTATS] [CHIMETRACE] [OPENINGTRACE] [FXGUARD] [MENU30|FIXEDMENU] [FX512] [AGC] [TICKSOUND]\nDisplay check: OutRunners AGATEST or P96TEST\n");
 		return 1;
 	}
 	if (argc > 1 && !strcmp(argv[1], "RTG")) display = AMIGA_RTG;
@@ -760,6 +825,16 @@ static int run_game(int argc, char **argv)
 		startup_message("Initialising the game");
 		program_reset();
 		program_frame_done = frame_done;
+		if (streaming > 0 && !tick_sound && !benchmark_script)
+		{
+			rt_sound = true;
+			fx_guard = false;
+			amiga_music_plain_gaps(true);
+			rt_time_passes = s32_board.time_passes;
+			s32_board.time_passes = NULL;
+			rt_frame = s32_board.frame;
+			s32_video_pump = sound_pump;
+		}
 		startup_message("Running");
 		amiga_loading_close();
 		loading_window = false;

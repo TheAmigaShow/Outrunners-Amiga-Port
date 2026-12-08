@@ -77,6 +77,9 @@ static unsigned long video_check_paths[24];    /* (tests: pixels each drawing pa
 #else
 #define VCOUNT(i, n) ((void)0)
 #endif
+/* Called every so often while a frame is drawn, so the real-time sound clock (main-m10.c) keeps AHI fed */
+void (*s32_video_pump)(void);
+#define VIDEO_PUMP() do { if (s32_video_pump) s32_video_pump(); } while (0)
 static bool packed_565, half_scenery, pair_scenery_rows;
 static s32_packed_format packed_format;
 static uint16_t packed_colors[32768];
@@ -3135,6 +3138,7 @@ static void draw_dense_road(const mixing *setup, const mix_layer *road, const mi
 		const sky_shade *shade = in_sky ? sky_band_row(&band, &sky_row, sky) : NULL;
 		in_sky = shade != NULL;
 		const int backdrop = backdrop_pen(y);
+		if ((y & 31) == 31) VIDEO_PUMP();
 		if (frame_double && (y & 1)) continue;
 		direct_spans(strips, skies, colors, setup, road, sky, back, &sky_row, &road_row, y, backdrop, shade, native_scale);
 		if (frame_double) double_direct_row(y);
@@ -3255,6 +3259,7 @@ void s32_video_draw_frame(void)
 		draw_deferred(video.shown_sprites);
 		S32_PROFILE_LEAVE();
 	}
+	VIDEO_PUMP();
 	S32_PROFILE_ENTER(S32_PROFILE_MIXER);
 	frame_double = requested_double && width == 320 && video.screens_shown == 1;
 	video.side = board_wide ? 0 : video.wide_side;
@@ -3304,8 +3309,16 @@ void s32_video_draw_frame(void)
 			draw_tile_layers(drawn);
 			draw_backdrop();
 			S32_PROFILE_LEAVE();
+			VIDEO_PUMP();
 		}
-		s32_workers_rows(mix_rows, setup, video.visible.top, video.visible.bottom);
+		if (!s32_video_pump)
+			s32_workers_rows(mix_rows, setup, video.visible.top, video.visible.bottom);
+		else for (int top = video.visible.top; top <= video.visible.bottom; top += 32)
+		{
+			/* (in bands, with the sound kept up between them) */
+			s32_workers_rows(mix_rows, setup, top, top + 31 < video.visible.bottom ? top + 31 : video.visible.bottom);
+			VIDEO_PUMP();
+		}
 	}
 	S32_PROFILE_LEAVE();
 }
