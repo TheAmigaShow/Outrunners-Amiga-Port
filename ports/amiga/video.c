@@ -697,15 +697,30 @@ static uint32_t covered_spans(const sky_cover *cover, int y)
 	return mask;
 }
 
+/* At 1:1 a zoomed row steps exactly one source column a pixel, either way, its fraction fixed: it is a
+   scrolled row, and the span walk (scrolled_span: a map and tile lookup a cell, not a pixel) gives the
+   same pixels as zoomed_pixel */
+static bool zoomed_unit(const zoomed_row *row)
+{
+	return row->x_step == (1u << 20) || row->x_step == 0u - (1u << 20);
+}
+static int zoomed_unit_span(const void *source, uint16_t *pixels, int x, int end);
+
 static void draw_visible_sky(const zoomed_row *row, int y, uint32_t covered)
 {
 	layer *sky = &video.layers[LAYER_NBG0];
 	uint16_t any = 0;
+	const bool unit = zoomed_unit(row);
 	for (int x = 0; x <= video.visible.right; covered >>= 1)
 	{
 		const int end = x + 16 <= video.visible.right + 1 ? x + 16 : video.visible.right + 1;
 		if (covered & 1)
 			x = end;
+		else if (unit)
+		{
+			any |= zoomed_unit_span(row, sky->pixels[y], x, end) < end - x;
+			x = end;
+		}
 		else
 			for (; x < end; x++)
 			{
@@ -748,7 +763,7 @@ static void draw_zoomed_rows(void *context, int first, int last)
 			continue;
 		}
 		draw_row(&video.layers[LAYER_NBG0 + zoomed->number], y, video.runs.lists[video.runs.list_of_row[y]],
-			zoomed->first_drawn, zoomed_pixel, NULL, &row);
+			zoomed->first_drawn, zoomed_pixel, zoomed_unit(&row) ? zoomed_unit_span : NULL, &row);
 	}
 }
 
@@ -880,6 +895,14 @@ static int scrolled_span(const void *source, uint16_t *pixels, int x, int end)
 		}
 	}
 	return transparent;
+}
+
+static int zoomed_unit_span(const void *source, uint16_t *pixels, int x, int end)
+{
+	const zoomed_row *zoomed = source;
+	const scrolled_row row = { { zoomed->pages[0], zoomed->pages[1] }, zoomed->bank, zoomed->line,
+		(int)(zoomed->x_start >> 20), zoomed->x_step == (1u << 20) ? 1 : -1 };
+	return scrolled_span(&row, pixels, x, end);
 }
 
 /* What a scrolled tilemap draws with, the same on every row */
@@ -1548,6 +1571,82 @@ static inline void mapped_sprite_row(uint16_t *dst, const sprite_columns *map, u
 	}
 }
 
+/* The words of a sprite row that can draw, first to one past the last: a word of only pen 0 draws nothing,
+   and with end codes nothing past the word that ends the row draws. Kept by the row's place, width and end
+   pen in a small table, so a graphic's rows are looked at once while it stays in use, and the mapped rows
+   leave out the columns of transparent words at either edge. (Word by word: the pixels a row draws are
+   the same.) */
+enum { EXTENT_SLOTS = 2048 };
+typedef struct row_extent
+{
+	uint32_t place;             /* bank and word address */
+	uint8_t words;              /* the row's width in words; 0: unused */
+	uint8_t end_pen;
+	uint8_t first, last;
+} row_extent;
+static row_extent row_extents[EXTENT_SLOTS];
+
+static bool row_words_drawn(uint32_t place, unsigned width, unsigned end_pen, unsigned mask, unsigned *first, unsigned *last)
+{
+	row_extent *slot = &row_extents[(place ^ (place >> 11) ^ (place >> 22)) & (EXTENT_SLOTS - 1)];
+	if (slot->place != place || slot->words != width || slot->end_pen != end_pen)
+	{
+		const uint32_t *words = video.graphics.sprite_span ? video.graphics.sprite_span(place, width) : NULL;
+		if (!words)
+			return false;
+		unsigned limit = width;
+		if (end_pen)
+			for (unsigned end = 0; end < width; end++)
+				if ((words[end] & mask) == mask)
+				{
+					limit = end + 1;
+					break;
+				}
+		unsigned a = 0, b = limit;
+		while (a < b && !words[a]) a++;
+		while (b > a && !words[b - 1]) b--;
+		slot->place = place;
+		slot->words = (uint8_t)width;
+		slot->end_pen = (uint8_t)end_pen;
+		slot->first = (uint8_t)a;
+		slot->last = (uint8_t)b;
+	}
+	*first = slot->first;
+	*last = slot->last;
+	return true;
+}
+
+/* A mapped row (no table, not paired) through only its columns whose words can draw. 'from' holds, for
+   each word w of the row, the first column whose word is w or later. False: the row's words are not in
+   one span, for mapped_sprite_row to walk. */
+static bool trimmed_sprite_row(uint16_t *dst, const sprite_columns *map, const uint16_t *from, unsigned width,
+	uint32_t base, uint32_t address, int x, int dx, int bits, int end_pen, int color)
+{
+	const unsigned mask = (1u << bits) - 1;
+	const uint32_t place = base | (address & 0xfffff);
+	unsigned first, last;
+	if (!row_words_drawn(place, width, (unsigned)end_pen, mask, &first, &last))
+		return false;
+	const int start = from[first], stop = from[last];
+	VCOUNT(10, map->count - (start < stop ? stop - start : 0));    /* (tests: the columns left out) */
+	if (start >= stop)
+		return true;
+	const uint32_t *words = video.graphics.sprite_span(place, map->word[stop - 1] + 1u);
+	if (!words)
+		return false;
+#ifdef SPRITE_COLUMNS_ASM
+	if (!mixer_c)
+	{
+		s32_sprite_columns(dst + x + start * dx, words, map->word + start, map->shift + start, map->skip + start,
+			stop - start, dx, NULL, (unsigned)color, mask);
+		return true;
+	}
+#endif
+	sprite_columns_c(dst + x + start * dx, words, map->word + start, map->shift + start, map->skip + start,
+		stop - start, dx, NULL, (unsigned)color, mask);
+	return true;
+}
+
 /* A sprite entry (8 words): flags, source height and width, screen height (and bank bits), screen
    width, y, x, the graphics' offset in the bank, and the color. Hands back how many more entries it
    takes: an indirect table kept in the list takes two. */
@@ -1777,6 +1876,16 @@ static int draw_sprite(uint32_t entry, int x_offset, int y_offset, const area *i
 			}
 			return taken;
 		}
+		/* A mapped sprite without a table: its rows leave out the columns of their transparent edge words
+		   (trimmed_sprite_row); from[w], the first column whose word is w or later */
+		uint16_t from[64];
+		const bool trim = reuse && !art && !paired && !pens && source_width < 64 && s32_workers_count() == 0;
+		if (trim)
+			for (int w = 0, i = 0; w <= source_width; w++)
+			{
+				while (i < map.count && map.word[i] < w) i++;
+				from[w] = (uint16_t)i;
+			}
 		uint16_t runs[WIDTH + 1];
 		int run_count = 0;
 		bool cached = false;
@@ -1796,7 +1905,8 @@ static int draw_sprite(uint32_t entry, int x_offset, int y_offset, const area *i
 				else if (paired)
 					mapped_sprite_row(repeat ? cache : dst, &map, bank << 20, address, start,
 						x_delta, bits, end_pen, sprite.color, true, visible_width / 2, NULL, NULL);
-				else if (reuse)
+				else if (reuse && !(trim && trimmed_sprite_row(repeat ? cache : dst, &map, from, (unsigned)source_width,
+						bank << 20, address, start, x_delta, bits, end_pen, sprite.color)))
 					mapped_sprite_row(repeat ? cache : dst, &map, bank << 20, address, start,
 						x_delta, bits, end_pen, sprite.color, false, 0, NULL, pens);
 				else direct_sprite_row(repeat ? cache : dst, bank, address, start, x_end, x_delta,
