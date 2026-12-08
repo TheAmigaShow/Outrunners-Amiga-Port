@@ -10,7 +10,7 @@
  *    license:BSD-3-Clause
  *    Plugs runtime/src/ym3438.c and multipcm.c into the Z80's side of the board (s32_board.chips). The
  *    chips keep no time: before every write they make the samples that start before it, at the time the
- *    Z80's block makes its accesses (s32_board.sound_cycles, sound_cpu.c), and the timers they ask for run
+ *    Z80's block makes its accesses (sound_access_time, sound_cpu.c), and the timers they ask for run
  *    out where sound_cpu.c says (sound_chips_timers_due). Sample n of the YM3438 starts at n x 360 board
  *    cycles (144 of its clocks, at 8 MHz), the MultiPCM's at n x 448 (224 of its clocks, at 10 MHz).
  *    tools/core/system32/reference/sound/s32sound.cpp does the same with ymfm's YM3438 and MAME's MultiPCM: the frame's
@@ -77,7 +77,7 @@ static uint8_t (*pcm_category_of)(uint32_t address);    /* sound_chips_set_categ
 
 static uint64_t now(void)
 {
-	return sound.override != NO_TIMER ? sound.override : s32_board.sound_cycles;
+	return sound.override != NO_TIMER ? sound.override : sound_access_time();
 }
 
 /* board cycles 'clocks' of the YM3438 (which runs on the Z80's clock) take, rounded up */
@@ -127,11 +127,19 @@ static void fm_catch_up(uint64_t time)
 }
 
 uint64_t sound_next_timer = NO_TIMER;
+uint64_t sound_next_timer_z80 = 0;
+
+/* sound_next_timer moves: the Z80's next block sees to it */
+static void set_next_timer(uint64_t time)
+{
+	sound_next_timer = time;
+	sound_next_timer_z80 = 0;    /* (the next block works out its Z80 cycle: sound_cpu.c) */
+}
 
 static void set_deadline(int timer, uint64_t deadline)
 {
 	sound.deadline[timer] = deadline;
-	sound_next_timer = deadline < sound.deadline[timer ^ 1] ? deadline : sound.deadline[timer ^ 1];
+	set_next_timer(deadline < sound.deadline[timer ^ 1] ? deadline : sound.deadline[timer ^ 1]);
 }
 
 static void fm_set_timer(void *opaque, int timer, int32_t clocks)
@@ -533,7 +541,8 @@ void sound_chips_attach(void)
 	compact_pcm.arrange_stereo = false;
 	sound.fm_buffer.count = sound.pcm_buffer.count = sound.mix_frames = 0;
 	memset(&sound.fm, 0, sizeof(sound.fm));
-	sound_next_timer = sound.deadline[0] = sound.deadline[1] = NO_TIMER;
+	sound.deadline[0] = sound.deadline[1] = NO_TIMER;
+	set_next_timer(NO_TIMER);
 	sound.fm.host = NULL;
 	sound.fm.set_timer = fm_set_timer;
 	sound.fm.update_irq = fm_update_irq;

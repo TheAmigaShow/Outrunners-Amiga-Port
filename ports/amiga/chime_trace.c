@@ -34,7 +34,7 @@ volatile enum chime_phase chime_phase;
 static void command(unsigned screen, uint8_t id)
 {
 	if (ncommands < ENTRIES(capture->commands))
-		capture->commands[ncommands] = (struct chip_event){s32_board.sound_cycles, screen, 0, id};
+		capture->commands[ncommands] = (struct chip_event){sound_access_time(), screen, 0, id};
 	++ncommands;
 }
 

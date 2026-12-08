@@ -536,82 +536,71 @@ static int compact_sample(const multipcm *chip, const multipcm_compact *compact,
 	return lo * 256 + (((hi - lo) * phase) >> (TL_SHIFT + 1 - 8));
 }
 
-static int generate(multipcm *chip, multipcm_compact *compact, int32_t *left, int32_t *right, int count)
+/* One voice's next 'count' ticks, its emitted samples added to the sums. The voices do not depend on
+   each other, and the sums are of integers, so the voices go one at a time (each keeps its state at hand)
+   and the sums come out as they would tick by tick. 'emits' says which ticks make an output sample. */
+static void voice_ticks(multipcm *chip, multipcm_compact *compact, int index, const uint8_t *emits, int count,
+	int32_t *left, int32_t *right)
 {
+	multipcm_voice *voice = &chip->voices[index];
 	int output = 0;
 	for (int i = 0; i < count; ++i)
 	{
-		int32_t smpl = 0;
-		int32_t smpr = 0;
+		const bool emit = emits[i] != 0;
+		uint32_t vol;
+		uint32_t spos;
+		uint32_t step;
+		int32_t csample = 0;
+		int32_t fpart;
+		int32_t sample;
 
-		bool emit = true;
-		if (compact)
+		vol = (voice->total_level >> TL_SHIFT) | (voice->pan << 7);
+		spos = voice->offset >> TL_SHIFT;
+		step = voice->step;
+		fpart = (int32_t)(voice->offset & ((1 << TL_SHIFT) - 1));
+		if (voice->reverse)
+			spos = voice->end - spos - 1;
+		if (compact && !(voice->format & 4))
+			sample = emit ? compact_sample(chip, compact, voice, spos, fpart) : 0;
+		else
 		{
-			/* In units of the 10 MHz chip clock; one native tick is 224 clocks.
-			   Emit the native tick containing the next 22,050 Hz sample time. */
-			const uint32_t span = MULTIPCM_COMPACT_RATE * 224u;
-			emit = compact->phase < span;
-			if (emit) compact->phase += 10000000u;
-			compact->phase -= span;
-		}
-
-		for (int index = chip->next_active[MULTIPCM_VOICES]; index != MULTIPCM_VOICES; index = chip->next_active[index])
-		{
-			multipcm_voice *voice = &chip->voices[index];
-			uint32_t vol;
-			uint32_t spos;
-			uint32_t step;
-			int32_t csample = 0;
-			int32_t fpart;
-			int32_t sample;
-
-			vol = (voice->total_level >> TL_SHIFT) | (voice->pan << 7);
-			spos = voice->offset >> TL_SHIFT;
-			step = voice->step;
-			fpart = (int32_t)(voice->offset & ((1 << TL_SHIFT) - 1));
-			if (voice->reverse)
-				spos = voice->end - spos - 1;
-			if (compact && !(voice->format & 4))
-				sample = emit ? compact_sample(chip, compact, voice, spos, fpart) : 0;
-			else
+			if (voice->format & 4)    /* 12 bits: three bytes hold two samples */
 			{
-				if (voice->format & 4)    /* 12 bits: three bytes hold two samples */
-				{
-					const uint32_t address = voice->start + (spos >> 1) * 3;
+				const uint32_t address = voice->start + (spos >> 1) * 3;
 
-					if (!(spos & 1))
-						csample = (int16_t)(chip->read(address & 0x3fffff) << 8 | (chip->read((address + 1) & 0x3fffff) & 0xf) << 4);
-					else
-						csample = (int16_t)(chip->read((address + 2) & 0x3fffff) << 8 | (chip->read((address + 1) & 0x3fffff) & 0xf0));
-				}
+				if (!(spos & 1))
+					csample = (int16_t)(chip->read(address & 0x3fffff) << 8 | (chip->read((address + 1) & 0x3fffff) & 0xf) << 4);
 				else
-					csample = (int16_t)(chip->read((voice->start + spos) & 0x3fffff) << 8);
+					csample = (int16_t)(chip->read((address + 2) & 0x3fffff) << 8 | (chip->read((address + 1) & 0x3fffff) & 0xf0));
+			}
+			else
+				csample = (int16_t)(chip->read((voice->start + spos) & 0x3fffff) << 8);
 
-				sample = (csample * fpart + voice->prev_sample * ((1 << TL_SHIFT) - fpart)) >> TL_SHIFT;
-			}
-			if (voice->vibrato)
-			{
-				step = step * (uint32_t)lfo_step(&voice->pitch_lfo);
-				step >>= TL_SHIFT;
-			}
-			voice->offset += step;
-			if (spos ^ (voice->offset >> TL_SHIFT))
-				voice->prev_sample = csample;
-			if (voice->offset >= (voice->end << TL_SHIFT))
-			{
-				voice->offset -= (voice->end - voice->loop) << TL_SHIFT;
-				voice->reverse = false;
-			}
-			if ((voice->total_level >> TL_SHIFT) != voice->dest_total_level)
-				voice->total_level += (uint32_t)voice->total_level_step;
-			if (voice->tremolo)
-			{
-				sample = sample * lfo_step(&voice->amplitude_lfo);
-				sample >>= TL_SHIFT;
-			}
-			const int32_t envelope = envelope_update(chip, index, voice);
-			if (!emit)
-				continue;
+			sample = (csample * fpart + voice->prev_sample * ((1 << TL_SHIFT) - fpart)) >> TL_SHIFT;
+		}
+		if (voice->vibrato)
+		{
+			step = step * (uint32_t)lfo_step(&voice->pitch_lfo);
+			step >>= TL_SHIFT;
+		}
+		voice->offset += step;
+		if (spos ^ (voice->offset >> TL_SHIFT))
+			voice->prev_sample = csample;
+		if (voice->offset >= (voice->end << TL_SHIFT))
+		{
+			voice->offset -= (voice->end - voice->loop) << TL_SHIFT;
+			voice->reverse = false;
+		}
+		if ((voice->total_level >> TL_SHIFT) != voice->dest_total_level)
+			voice->total_level += (uint32_t)voice->total_level_step;
+		if (voice->tremolo)
+		{
+			sample = sample * lfo_step(&voice->amplitude_lfo);
+			sample >>= TL_SHIFT;
+		}
+		const int32_t envelope = envelope_update(chip, index, voice);
+		if (emit)
+		{
 			sample = (sample * envelope) >> 10;
 			/* The cabinet routes a player's music to one speaker. The offline
 			   stereo arrangement gives each instrument a stable, modest pan. */
@@ -622,14 +611,52 @@ static int generate(multipcm *chip, multipcm_compact *compact, int32_t *left, in
 			}
 			if (chip->category_gain[voice->category] != 256)    /* (a port's mix: its category's gain) */
 				sample = (sample * chip->category_gain[voice->category]) >> 8;
-			smpl += (tables.left_pan[vol] * sample) >> TL_SHIFT;
-			smpr += (tables.right_pan[vol] * sample) >> TL_SHIFT;
+			left[output] += (tables.left_pan[vol] * sample) >> TL_SHIFT;
+			right[output++] += (tables.right_pan[vol] * sample) >> TL_SHIFT;
 		}
-		if (emit)
+		if (!voice->playing)    /* (its release ran out this tick: it plays no more) */
+			break;
+	}
+}
+
+static int generate(multipcm *chip, multipcm_compact *compact, int32_t *left, int32_t *right, int count)
+{
+	int output = 0;
+	while (count > 0)
+	{
+		uint8_t emits[256];
+		const int ticks = count > 256 ? 256 : count;
+		int outputs = 0;
+
+		for (int i = 0; i < ticks; ++i)
 		{
-			left[output] = compact ? smpl : clamp(smpl);
-			right[output++] = compact ? smpr : clamp(smpr);
+			bool emit = true;
+			if (compact)
+			{
+				/* In units of the 10 MHz chip clock; one native tick is 224 clocks.
+				   Emit the native tick containing the next 22,050 Hz sample time. */
+				const uint32_t span = MULTIPCM_COMPACT_RATE * 224u;
+				emit = compact->phase < span;
+				if (emit) compact->phase += 10000000u;
+				compact->phase -= span;
+			}
+			emits[i] = emit;
+			outputs += emit;
 		}
+		int32_t *const l = left + output, *const r = right + output;
+		for (int o = 0; o < outputs; ++o)
+			l[o] = r[o] = 0;
+		/* (a voice whose release ends takes itself off the list, keeping its own link to the next) */
+		for (int index = chip->next_active[MULTIPCM_VOICES]; index != MULTIPCM_VOICES; index = chip->next_active[index])
+			voice_ticks(chip, compact, index, emits, ticks, l, r);
+		if (!compact)
+			for (int o = 0; o < outputs; ++o)
+			{
+				l[o] = clamp(l[o]);
+				r[o] = clamp(r[o]);
+			}
+		output += outputs;
+		count -= ticks;
 	}
 	return output;
 }

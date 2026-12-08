@@ -71,9 +71,9 @@ extern const size_t sound_table_count;
 #define AT8(variable, offset)  (*(uint8_t *)((uint8_t *)&(variable) + (offset)))
 #define AT16(variable, offset) (*(uint16_t *)((uint8_t *)&(variable) + (offset)))
 
-uint8_t z80_read8(uint16_t address);
+static inline uint8_t z80_read8(uint16_t address) { return s32_z80_read(address); }
 uint16_t z80_read16(uint16_t address);
-void z80_write8(uint16_t address, uint8_t value);
+static inline void z80_write8(uint16_t address, uint8_t value) { s32_z80_write(address, value); }
 void z80_write16(uint16_t address, uint16_t value);
 uint8_t port_in(uint8_t port);
 void port_out(uint8_t port, uint8_t value);
@@ -86,6 +86,7 @@ void move_block(uint16_t source, uint16_t destination, uint16_t count, bool upwa
 void sound_invalid_jump(uint32_t address);    /* the default of a switch on a jump table's index */
 
 void z80_block(int cycles, int fetches);
+
 void z80_cycles(int cycles);
 
 /* The refresh register (seven bits, the eighth as LD R,A left it) after the block's first 'fetches' opcode

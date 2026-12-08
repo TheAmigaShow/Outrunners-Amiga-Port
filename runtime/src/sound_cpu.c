@@ -53,41 +53,101 @@ void sound_main_loop(void);
 
 static struct
 {
-	uint64_t clock;         /* where the next block starts, Z80 cycles */
 	bool interrupts;        /* IFF1 */
 	bool after_ei;          /* EI ended the block before */
 	bool line;              /* the board's interrupt line to the Z80 */
 	bool held;              /* in reset */
 	bool running;           /* past the reset code: the main loop runs */
-	uint32_t refresh;       /* opcode fetches so far */
-	uint32_t block_refresh; /* ... when the block started */
-} z80 = { 0, false, false, false, true, false, 0, 0 };
+} z80 = { false, false, false, true, false };
 
-void z80_block(int cycles, int fetches)
+/* The Z80's time. A block only moves it on, unless the block has more to see to: a YM3438 timer due by
+   its start (from sound_next_timer_z80 on), an interrupt it may take, or the EI that ended the block
+   before; then z80_block_events does it all, by the rules at the top */
+static struct
 {
-	uint64_t time;
+	uint64_t clock;            /* where the next block starts, Z80 cycles */
+	uint64_t block_clock;      /* where the last one started: the time of its reads and writes */
+	uint32_t refresh;          /* opcode fetches so far */
+	uint32_t block_refresh;    /* ... when the block started */
+	bool attention;            /* an interrupt may be taken (IFF1 and the line), or EI ended the block before */
+} sound_z80;
+
+/* whether the next block has more to see to than its time (z80_block) */
+static void attend(void)
+{
+	sound_z80.attention = (z80.interrupts && z80.line) || z80.after_ei;
+}
+
+/* sound_next_timer_z80: the first Z80 cycle whose board time is sound_next_timer or later, from the
+   block's on (sound_chips.c sets it to 0 when the timer moves, for the next block to see to). The Z80
+   cycles to it come from a 32-bit division, then a step or two either way makes them exact. */
+static void time_next_timer(void)
+{
+	const uint64_t base = sound_z80.clock, at = board_time(base), due = sound_next_timer;
+
+	if (due == UINT64_MAX)
+	{
+		sound_next_timer_z80 = UINT64_MAX;
+		return;
+	}
+	if (due <= at)
+	{
+		sound_next_timer_z80 = base;
+		return;
+	}
+	const uint64_t span = due - at;
+	uint64_t cycle = base + (span < 0x40000000u ? (uint32_t)span * 2u / 5u : span * 2 / 5);
+	while (cycle > base && board_time(cycle - 1) >= due)
+		cycle--;
+	while (board_time(cycle) < due)
+		cycle++;
+	sound_next_timer_z80 = cycle;
+}
+
+static void z80_block_events(int cycles, int fetches)
+{
 	for (;;)
 	{
-		time = board_time(z80.clock);
+		const uint64_t time = board_time(sound_z80.clock);
 		if (time >= sound_next_timer)
 			sound_chips_timers_due(time);
 		if (!z80.interrupts || z80.after_ei || !z80.line)
 			break;
 		z80.interrupts = false;
-		z80.clock += INTERRUPT_CYCLES;
-		z80.refresh++;
+		sound_z80.clock += INTERRUPT_CYCLES;
+		sound_z80.refresh++;
 		sound_irq();
 	}
 	z80.after_ei = false;
-	s32_board.sound_cycles = time;
-	z80.clock += (uint64_t)cycles;
-	z80.block_refresh = z80.refresh;
-	z80.refresh += (uint32_t)fetches;
+	attend();
+	time_next_timer();
+	sound_z80.block_clock = sound_z80.clock;
+	sound_z80.clock += (uint64_t)cycles;
+	sound_z80.block_refresh = sound_z80.refresh;
+	sound_z80.refresh += (uint32_t)fetches;
+}
+
+void z80_block(int cycles, int fetches)
+{
+	if (sound_z80.attention || sound_z80.clock >= sound_next_timer_z80)
+	{
+		z80_block_events(cycles, fetches);
+		return;
+	}
+	sound_z80.block_clock = sound_z80.clock;
+	sound_z80.clock += (uint64_t)cycles;
+	sound_z80.block_refresh = sound_z80.refresh;
+	sound_z80.refresh += (uint32_t)fetches;
+}
+
+uint64_t sound_access_time(void)
+{
+	return board_time(sound_z80.block_clock);
 }
 
 uint8_t refresh_read(int fetches)
 {
-	return (uint8_t)((z80.block_refresh + (uint32_t)fetches) & 0x7f);
+	return (uint8_t)((sound_z80.block_refresh + (uint32_t)fetches) & 0x7f);
 }
 
 bool interrupts_enabled(void)
@@ -97,39 +157,32 @@ bool interrupts_enabled(void)
 
 void z80_cycles(int cycles)
 {
-	z80.clock += (uint64_t)cycles;
+	sound_z80.clock += (uint64_t)cycles;
 }
 
 void interrupts_on(void)
 {
 	z80.interrupts = true;
+	attend();
 }
 
 void interrupts_on_after_block(void)
 {
 	z80.interrupts = true;
 	z80.after_ei = true;
+	attend();
 }
 
 void interrupts_off(void)
 {
 	z80.interrupts = false;
-}
-
-uint8_t z80_read8(uint16_t address)
-{
-	return s32_z80_read(address);
+	attend();
 }
 
 uint16_t z80_read16(uint16_t address)
 {
 	const uint8_t low = s32_z80_read(address);
 	return (uint16_t)(low | s32_z80_read((uint16_t)(address + 1)) << 8);
-}
-
-void z80_write8(uint16_t address, uint8_t value)
-{
-	s32_z80_write(address, value);
 }
 
 void z80_write16(uint16_t address, uint16_t value)
@@ -163,8 +216,8 @@ void move_block(uint16_t source, uint16_t destination, uint16_t count, bool upwa
 		source = (uint16_t)(upward ? source + 1 : source - 1);
 		destination = (uint16_t)(upward ? destination + 1 : destination - 1);
 	}
-	z80.clock += 21 * (uint64_t)(rounds - 1);
-	z80.refresh += 2 * (rounds - 1);
+	sound_z80.clock += 21 * (uint64_t)(rounds - 1);
+	sound_z80.refresh += 2 * (rounds - 1);
 }
 
 void sound_invalid_jump(uint32_t address)
@@ -184,8 +237,8 @@ static void on_time_passes(uint64_t until)
 	if (z80.held)
 	{
 		sound_chips_timers_due(until);
-		if (z80.clock < z80_time(until))
-			z80.clock = z80_time(until);
+		if (sound_z80.clock < z80_time(until))
+			sound_z80.clock = z80_time(until);
 		return;
 	}
 	if (!z80.running)
@@ -193,7 +246,7 @@ static void on_time_passes(uint64_t until)
 		z80.running = true;
 		sound_reset();
 	}
-	while (board_time(z80.clock) < until)
+	while (board_time(sound_z80.clock) < until)
 		sound_main_loop();
 }
 
@@ -201,6 +254,7 @@ static void on_sound_irq(bool asserted, uint8_t vector)
 {
 	(void)vector;    /* interrupt mode 1: always 0038 */
 	z80.line = asserted;
+	attend();
 }
 
 static void on_sound_reset(bool held)
@@ -211,9 +265,10 @@ static void on_sound_reset(bool held)
 		z80.running = false;
 		z80.interrupts = false;
 		z80.after_ei = false;
-		z80.refresh = 0;
+		sound_z80.refresh = 0;
 	}
 	z80.held = held;
+	attend();
 }
 
 /* Hooks the sound program to the board; s32_board.sound_rom and the chips have to be set */
@@ -222,7 +277,8 @@ void sound_cpu_attach(void)
 	/* the tables the program reads by name, where the chip (or the assets) has them */
 	for (size_t index = 0; index < sound_table_count; index++)
 		*sound_tables[index].data = s32_sound_rom_at(sound_tables[index].address);
-	z80.clock = z80_time(s32_board.cycles);
+	sound_z80.clock = z80_time(s32_board.cycles);
+	sound_z80.block_clock = 0;    /* (the accesses' time before the first block, as s32_init leaves the board's) */
 	s32_board.time_passes = on_time_passes;
 	s32_board.sound_irq_changed = on_sound_irq;
 	s32_board.sound_reset_changed = on_sound_reset;

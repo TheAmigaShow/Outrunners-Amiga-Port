@@ -215,7 +215,6 @@ typedef struct s32_machine
 	uint8_t sound_irq_control[4];                   /* the input of vectors 0-2, and the mask */
 	uint8_t sound_irq_input;                        /* pending, by vector */
 	uint8_t sound_spare;                            /* the byte at Z80 port 0xF1 */
-	uint64_t sound_cycles;                          /* when the Z80's reads and writes happen (board cycles) */
 	s32_sound_chips chips;
 
 	uint32_t random_state;

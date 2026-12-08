@@ -19,7 +19,7 @@ static uint64_t sample_time(uint64_t ticks)
 static void song_started(unsigned player, uint8_t song, uint16_t next)
 {
 	if (player != 0xe900 || end_sample) return;
-	const uint64_t sample = sample_time(s32_board.sound_cycles);
+	const uint64_t sample = sample_time(sound_access_time());
 	if (!started) { started = true; origin = sample; }
 	for (unsigned i = 0; i < visit_count; i++)
 		if (visits[i].next == next && visits[i].song == song)
