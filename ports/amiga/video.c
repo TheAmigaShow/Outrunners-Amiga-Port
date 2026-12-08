@@ -2654,6 +2654,24 @@ static inline unsigned direct_pixel(const mixing *setup, const mix_layer *road, 
 	return packed_colors[color];
 }
 
+/* The road layer's pens (13 bits: palette row over pen) in the display format, filled a palette row at a time
+   as the frame first meets it; draw_direct clears it, as the road layer's palette setup can change between frames */
+static uint16_t road_colors[0x2000];
+static uint8_t road_row_ready[0x200];
+
+static inline unsigned road_color(const mix_layer *road, unsigned pen)
+{
+	if (pen >= 0x2000) return packed_colors[palette_color(0, road, (int)pen) & 0x7fff];
+	const unsigned row = pen >> 4;
+	if (!road_row_ready[row])
+	{
+		for (unsigned i = 0; i < 16; i++)
+			road_colors[row << 4 | i] = packed_colors[palette_color(0, road, (int)(row << 4 | i)) & 0x7fff];
+		road_row_ready[row] = 1;
+	}
+	return road_colors[pen];
+}
+
 /* One row of a scenery tile, each source column's pen (the tile's flips applied) and the colour it
    resolves to in the display format (0 where the pen is). The key holds everything the colour depends on
    but the scenery layer's palette setup, which is the same for the whole frame: the cache lives for one. */
@@ -2716,8 +2734,8 @@ static inline void draw_direct_row(const mixing *setup,
 		if (no_sprites && left && right)
 		{
 			VCOUNT(0, 2);
-			first = packed_colors[palette_color(0, road, left) & 0x7fff];
-			second = left == right ? first : packed_colors[palette_color(0, road, right) & 0x7fff];
+			first = road_color(road, left);
+			second = left == right || frame_double ? first : road_color(road, right);    /* (2x2 keeps the even pixels) */
 		}
 		else if (no_sprites && !left && !right && scenery_filter)
 		{
@@ -2740,7 +2758,7 @@ static inline void draw_direct_row(const mixing *setup,
 					{
 						const unsigned left_column = (column >> 20) & 15, right_column = (next >> 20) & 15;
 						first = strip->pens[left_column] ? strip->rgb[left_column] : background;
-						second = strip->pens[right_column] ? strip->rgb[right_column] : background;
+						second = frame_double ? first : strip->pens[right_column] ? strip->rgb[right_column] : background;
 					}
 				}
 				else
@@ -2756,7 +2774,7 @@ static inline void draw_direct_row(const mixing *setup,
 		{
 			VCOUNT(3, 2);
 			first = direct_pixel(setup, road, sky, back, sky_row, x, left, sprites[x], backdrop, shade);
-			second = direct_pixel(setup, road, sky, back, sky_row, x + 1, right, sprites[x + 1], backdrop, shade);
+			second = frame_double ? first : direct_pixel(setup, road, sky, back, sky_row, x + 1, right, sprites[x + 1], backdrop, shade);
 		}
 		if (out16)
 		{
@@ -2836,7 +2854,7 @@ static const road_strip *road_strip_at(road_strip *strips, const scrolled_row *r
 			strip->pens[i] = pen ? (cell & 0x1ff0) | pen : 0;
 			if (!pen) strip->opaque = false;
 			else strip->clear = false;
-			unsigned color = packed_colors[palette_color(0, road, strip->pens[i]) & 0x7fff];
+			unsigned color = road_color(road, strip->pens[i]);
 			strip->rgb[i] = color;
 			strip->indexed[i] = (uint8_t)color;
 		}
@@ -3109,6 +3127,7 @@ static bool draw_direct(mixing *setup, int drawn)
 		return false;
 	for (int group = 0; group <= setup->grouping.mask; group++)
 		if (!setup->sprites[group].plain) return false;
+	memset(road_row_ready, 0, sizeof road_row_ready);
 	for (int y = 0; y < HEIGHT; y++)
 		if ((layers[LAYER_TEXT] && !video.layers[LAYER_TEXT].empty[y]) ||
 			(layers[LAYER_BITMAP] && !video.layers[LAYER_BITMAP].empty[y]))
