@@ -2889,6 +2889,31 @@ static bool foreground_is_dense(void)
 	return occupied * 4 >= (HEIGHT / 8) * 20;
 }
 
+/* 2x2 (frame_double): the direct path draws the even rows whole, as 1x1 draws them; each such row then
+   becomes what the sampled mixer makes of it, its even pixels: doubled across and down in the 16-bit
+   output, or packed into the 160 pens of row y / 2 that the 2x2 chunky-to-planar reads in the 8-bit one */
+#ifdef S32_VIDEO_CHECK
+static unsigned long video_check_direct;    /* (ports/amiga/tests/double_check.c: frames the direct path drew) */
+#endif
+
+static void double_direct_row(int y)
+{
+	if (packed_565)
+	{
+		uint16_t *row = (uint16_t *)packed_output + 320 * y;
+		for (int x = 0; x < 320; x += 2)
+			row[x + 1] = row[x];
+		memcpy(row + 320, row, 320 * sizeof(*row));
+	}
+	else
+	{
+		const uint8_t *row = (const uint8_t *)packed_output + 320 * y;
+		uint8_t *pens = (uint8_t *)packed_output + 160 * (y >> 1);
+		for (int x = 0; x < 160; x++)
+			pens[x] = row[2 * x];
+	}
+}
+
 #if defined(ORUNNERS_AMIGA) && defined(__GNUC__)
 __attribute__((noinline))
 #endif
@@ -2909,7 +2934,9 @@ static void draw_dense_road(const mixing *setup, const mix_layer *road, const mi
 		const sky_shade *shade = in_sky ? sky_band_row(&band, &sky_row, sky) : NULL;
 		in_sky = shade != NULL;
 		const int backdrop = backdrop_pen(y);
+		if (frame_double && (y & 1)) continue;
 		direct_spans(strips, colors, setup, road, sky, back, &sky_row, &road_row, y, backdrop, shade, native_scale);
+		if (frame_double) double_direct_row(y);
 	}
 }
 
@@ -2923,6 +2950,7 @@ static void draw_overlay_scene(mixing *setup, const mix_layer *text,
 	layer *road_layer = &video.layers[LAYER_NBG2];
 	for (int y = 0; y < HEIGHT; ++y)
 	{
+		if (frame_double && (y & 1)) continue;    /* (2x2: the sampled mixer and double_direct_row fill it) */
 		const zoomed_row sky_row = zoomed_row_at(&sky_map, y);
 		const scrolled_row road_row = scrolled_row_at(&road_map, y);
 		const int backdrop = backdrop_pen(y);
@@ -2937,7 +2965,10 @@ static void draw_overlay_scene(mixing *setup, const mix_layer *text,
 			mix_rows(setup, y, y);
 		}
 		else
+		{
 			draw_direct_row(setup, road, sky, back, &sky_row, y, 0, 320, road_pens, backdrop, NULL);
+			if (frame_double) double_direct_row(y);
+		}
 	}
 }
 
@@ -2948,7 +2979,7 @@ static bool draw_direct(mixing *setup, int drawn)
 	const int tiles = (1 << LAYER_NBG0) | (1 << LAYER_NBG2);
 	const int overlays = (1 << LAYER_TEXT) | (1 << LAYER_BITMAP);
 	if (!packed_output || video.screens_shown != 1 || video.visible.right != 319 ||
-		frame_double || half_scenery || video.extra_used || s32_video_tile_observer ||
+		half_scenery || video.extra_used || s32_video_tile_observer ||
 		(drawn & ~overlays) != tiles || (video_register(0x02) & ((1 << 11) | (1 << 13))) ||
 		(setup->sprite_flips & 3))
 		return false;
@@ -2971,6 +3002,9 @@ static bool draw_direct(mixing *setup, int drawn)
 			(layers[LAYER_BITMAP] && !video.layers[LAYER_BITMAP].empty[y]))
 		{
 			draw_overlay_scene(setup, layers[LAYER_TEXT], layers[LAYER_BITMAP], road, sky, back);
+#ifdef S32_VIDEO_CHECK
+			video_check_direct++;
+#endif
 			return true;
 		}
 
@@ -2989,14 +3023,19 @@ static bool draw_direct(mixing *setup, int drawn)
 			const sky_shade *shade = in_sky ? sky_band_row(&band, &sky_row, sky) : NULL;
 			in_sky = shade != NULL;
 			const int backdrop = backdrop_pen(y);
+			if (frame_double && (y & 1)) continue;
 			uint16_t pens[320];
 			scrolled_span(&road_row, pens, 0, 320);
 			if (shade)
 				draw_direct_row(setup, road, sky, back, &sky_row, y, 0, 320, pens, backdrop, shade);
 			else
 				draw_direct_row(setup, road, sky, back, &sky_row, y, 0, 320, pens, backdrop, NULL);
+			if (frame_double) double_direct_row(y);
 		}
 	}
+#ifdef S32_VIDEO_CHECK
+	video_check_direct++;
+#endif
 	return true;
 }
 

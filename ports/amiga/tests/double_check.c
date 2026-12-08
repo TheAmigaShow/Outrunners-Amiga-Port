@@ -1,0 +1,140 @@
+/* Host check of the Amiga renderer's 2x2 (frame_double) against its 1x1: the game runs a control script
+   with the player's assets, and every frame is drawn twice, at 1x1 and at 2x2, into the packed output
+   (RGB565 as RTG's, or the 8-bit pens of AGA). Where the direct path drew a frame, its 2x2 has to be the
+   1x1's even pixels of the even rows, doubled (16-bit) or packed 160 to a row (8-bit), exactly. It also
+   writes a hash of each frame's 1x1 and 2x2, so that two builds of the renderer compare frame by frame.
+   Build from the repository root with the game's sources (see the commit that added it), then:
+     double_check ASSETS SCRIPT 565|332 HASHES-FILE */
+#ifndef VIDEO_SOURCE
+#define VIDEO_SOURCE "../video.c"
+#endif
+#include VIDEO_SOURCE
+#include "../scenery.h"
+#include "game/assets.h"
+#include "s32/program.h"
+#include "s32/script.h"
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static s32_script *script;
+static uint64_t wanted;
+static bool rgb565;
+static uint8_t output[320 * 224 * 2 + 64], single[320 * 224 * 2], doubled[320 * 224 * 2], expected[320 * 224 * 2];
+static FILE *hashes;
+static unsigned long frames, compared, mismatched, first_mismatch = ~0ul;
+
+static uint64_t hash_of(const uint8_t *bytes, size_t size)
+{
+	uint64_t hash = 0xcbf29ce484222325ull;
+	for (size_t i = 0; i < size; i++) hash = (hash ^ bytes[i]) * 0x100000001b3ull;
+	return hash;
+}
+
+static void controls(void)
+{
+	s32_script_apply(script, s32_board.frame);
+}
+
+static void shown(void)
+{
+	const size_t bytes = rgb565 ? 320 * 224 * 2 : 320 * 224;
+	const size_t doubled_bytes = rgb565 ? bytes : 160 * 112;
+
+	requested_double = false;
+	s32_video_draw_frame();
+	memcpy(single, output, bytes);
+#ifdef HAVE_DIRECT_COUNT
+	const unsigned long direct_before = video_check_direct;
+#endif
+	requested_double = true;
+	s32_video_draw_frame();
+	memcpy(doubled, output, doubled_bytes);
+	fprintf(hashes, "%lu %016" PRIx64 " %016" PRIx64 "\n", frames, hash_of(single, bytes), hash_of(doubled, doubled_bytes));
+	if (getenv("DOUBLE_DUMP") && frames % 500 == 0)
+	{
+		char name[512];
+		snprintf(name, sizeof name, "%s/%06lu.raw", getenv("DOUBLE_DUMP"), frames);
+		FILE *dump = fopen(name, "wb");
+		if (dump) { fwrite(doubled, 1, doubled_bytes, dump); fclose(dump); }
+	}
+#ifdef HAVE_DIRECT_COUNT
+	if (video_check_direct != direct_before && frame_double)
+	{
+		for (int y = 0; y < 224; y += 2)
+			for (int x = 0; x < 320; x += 2)
+				if (rgb565)
+				{
+					const uint16_t pen = ((const uint16_t *)single)[320 * y + x];
+					uint16_t *e = (uint16_t *)expected;
+					e[320 * y + x] = e[320 * y + x + 1] = e[320 * (y + 1) + x] = e[320 * (y + 1) + x + 1] = pen;
+				}
+				else
+					expected[160 * (y >> 1) + (x >> 1)] = single[320 * y + x];
+		compared++;
+		if (memcmp(expected, doubled, doubled_bytes))
+		{
+			if (first_mismatch == ~0ul) first_mismatch = frames;
+			mismatched++;
+		}
+	}
+#endif
+	frames++;
+	if (program_frames() + 1 >= wanted)
+		program_stop();
+}
+
+static void frame_done(void)
+{
+	if (program_frames() >= wanted)
+		program_stop();
+}
+
+int main(int argc, char **argv)
+{
+	if (argc != 5)
+	{
+		fputs("Usage: double_check ASSETS SCRIPT 565|332 HASHES-FILE\n", stderr);
+		return 2;
+	}
+	const char *problem = assets_load(argv[1]);
+	if (problem)
+	{
+		fprintf(stderr, "%s\n", problem);
+		return 2;
+	}
+	char message[256];
+	if (!(script = s32_script_load(argv[2], message, sizeof message)))
+	{
+		fprintf(stderr, "%s\n", message);
+		return 2;
+	}
+	wanted = s32_script_frames(script);
+	rgb565 = strcmp(argv[3], "332") != 0;
+	if (!(hashes = fopen(argv[4], "w")))
+		return 2;
+
+	s32_board.program_at = data_byte_at;
+	s32_board.irq_changed = program_irq_line;
+	s32_board.controls_update = controls;
+	s32_board.frame_timing = true;
+	s32_init(NULL);
+	s32_video_init_graphics(assets_graphics());
+	s32_video_set_scenery_filter(roadside_frame);
+	s32_video_pair_scenery_rows(true);
+	s32_video_defer_sprites(true);
+	s32_video_show_screens(1);
+	s32_video_set_output(output, rgb565 ? S32_RGB565 : S32_RGB332, false);
+	s32_board.frame_shown = shown;
+	program_reset();
+	program_frame_done = frame_done;
+	program_run();
+	fclose(hashes);
+	printf("%lu frames drawn at 1x1 and 2x2 (%s)", frames, rgb565 ? "RGB565" : "8-bit");
+#ifdef HAVE_DIRECT_COUNT
+	printf("; %lu 2x2 frames by the direct path, %lu of them not the 1x1's pixels", compared, mismatched);
+	if (mismatched) printf(" (the first at frame %lu)", first_mismatch);
+#endif
+	putchar('\n');
+	return mismatched != 0;
+}
