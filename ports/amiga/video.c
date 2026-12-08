@@ -53,8 +53,26 @@ bool amiga_video_frame_double(void)
 }
 
 static void *packed_output;
+#include "sprite_run.h"
+
+static bool mixer_c = false;    /* (CMIXER: the C loops where there are 68k ones) */
+
+void amiga_video_use_c_mixer(bool enabled)
+{
+	mixer_c = enabled;
+}
+
+bool amiga_video_c_mixer(void)
+{
+#ifdef SPRITE_RUN_ASM
+	return mixer_c;
+#else
+	return true;
+#endif
+}
+
 #ifdef S32_VIDEO_CHECK
-static unsigned long video_check_paths[12];    /* (tests: pixels each drawing path wrote) */
+static unsigned long video_check_paths[24];    /* (tests: pixels each drawing path wrote) */
 #define VCOUNT(i, n) (video_check_paths[i] += (n))
 #else
 #define VCOUNT(i, n) ((void)0)
@@ -1268,7 +1286,7 @@ static void draw_sprite_row(const sprite_drawing *sprite, bool from_ram, uint32_
 	int x, int x_end, int x_delta, int x_zoom, int end_pen)
 {
 	const int bits = sprite->bits8 ? 8 : 4;
-	const int pens = 32 / bits;
+	const int pens = sprite->bits8 ? 4 : 8;     /* 32 / bits */
 	const int pen_mask = (1 << bits) - 1;
 	int x_accumulator = 0;
 
@@ -1299,11 +1317,11 @@ static void draw_sprite_row(const sprite_drawing *sprite, bool from_ram, uint32_
    pixels in 16.16 from the original, unclipped edge. A terminator still applies
    when clipping or minification skips every pixel of the word that contains it. */
 static void direct_sprite_row(uint16_t *dst, uint32_t bank, uint32_t address, int x, int end,
-	int dx, uint32_t phase, uint32_t step, int bits, int end_pen, int color)
+	int dx, uint32_t phase, uint32_t step, int bits, int end_pen, int color, const uint16_t *lookup)
 {
-	const int per_word = 32 / bits;
+	const int per_word = bits == 8 ? 4 : 8;     /* 32 / bits, bits is 4 or 8 */
 	const int mask = (1 << bits) - 1;
-	const uint32_t first_word = (phase >> 16) / per_word;
+	const uint32_t first_word = (phase >> 16) >> (bits == 8 ? 2 : 3);
 	const uint32_t bank_base = bank << 20;
 	uint32_t index = 0;
 
@@ -1323,7 +1341,16 @@ static void direct_sprite_row(uint16_t *dst, uint32_t bank, uint32_t address, in
 		{
 			const int pos = (phase >> 16) & (per_word - 1);
 			const int pen = (word >> ((per_word - 1 - pos) * bits)) & mask;
-			if (pen && (pen != end_pen || (pos != 0 && pos != per_word - 1)))
+			if (lookup)
+			{
+				/* (an indirect pen: 0 is skipped inside a word, the end pen at its edges) */
+				if ((pos != 0 && pos != per_word - 1) ? pen != 0 : pen != end_pen)
+				{
+					const uint16_t pixel = lookup[pen];
+					if (pixel != 0xffff) dst[x] = pixel;
+				}
+			}
+			else if (pen && (pen != end_pen || (pos != 0 && pos != per_word - 1)))
 				dst[x] = color | pen;
 			phase += step;
 			x += dx;
@@ -1434,15 +1461,37 @@ typedef struct sprite_columns
 {
 	uint16_t word[WIDTH];
 	uint8_t shift[WIDTH];
+	uint8_t skip[WIDTH];        /* the pen that leaves the column alone: 0, or the end pen at a word's edge */
 	int count;
 } sprite_columns;
 
 static inline void mapped_sprite_row(uint16_t *dst, const sprite_columns *map, uint32_t base,
-	uint32_t address, int x, int dx, int bits, int end_pen, int color, bool paired, int full_pairs, uint16_t *second_row)
+	uint32_t address, int x, int dx, int bits, int end_pen, int color, bool paired, int full_pairs, uint16_t *second_row, const uint16_t *lookup)
 {
 	const uint32_t *words = video.graphics.sprite_span
 		? video.graphics.sprite_span(base | (address & 0xfffff), map->word[map->count - 1] + 1u) : NULL;
 	const unsigned mask = (1u << bits) - 1;
+	if (words && !paired && !second_row)
+	{
+		/* (the word that ends the row, if one does: the columns of later words are not drawn) */
+		int count = map->count;
+		if (end_pen)
+		{
+			const unsigned last = map->word[count - 1];
+			unsigned end = 0;
+			while (end <= last && (words[end] & mask) != mask) end++;
+			while (count > 0 && map->word[count - 1] > end) count--;
+		}
+#ifdef SPRITE_COLUMNS_ASM
+		if (!mixer_c)
+		{
+			s32_sprite_columns(dst + x, words, map->word, map->shift, map->skip, count, dx, lookup, (unsigned)color, mask);
+			return;
+		}
+#endif
+		sprite_columns_c(dst + x, words, map->word, map->shift, map->skip, count, dx, lookup, (unsigned)color, mask);
+		return;
+	}
 	int next = end_pen ? 0 : map->word[0];
 	for (int i = 0; i < map->count;)
 	{
@@ -1459,7 +1508,15 @@ static inline void mapped_sprite_row(uint16_t *dst, const sprite_columns *map, u
 		{
 			const int shift = map->shift[i++];
 			const int pen = (word >> shift) & mask;
-			if (pen && (pen != end_pen || (shift != 0 && shift != 32 - bits)))
+			if (lookup)
+			{
+				if ((shift != 0 && shift != 32 - bits) ? pen != 0 : pen != end_pen)
+				{
+					const uint16_t pixel = lookup[pen];
+					if (pixel != 0xffff) dst[x] = pixel;    /* (never paired: draw_sprite) */
+				}
+			}
+			else 			if (pen && (pen != end_pen || (shift != 0 && shift != 32 - bits)))
 			{
 				dst[x] = color | pen;
 				if (paired && i <= full_pairs) dst[x + dx] = color | pen;
@@ -1499,7 +1556,9 @@ static int draw_sprite(uint32_t entry, int x_offset, int y_offset, const area *i
 	const int height = height_word & 0x3ff;
 	const int width = width_word & 0x3ff;
 	/* the bank in bits 13 and 15 of the fourth word; bit 11 picks the screen */
-	const uint32_t bank = ((width_word & 0x2000) >> 13 | (width_word & 0x8000) >> 14) % (video.graphics.sprite_banks ? video.graphics.sprite_banks : 1);
+	const uint32_t bank_bits = (width_word & 0x2000) >> 13 | (width_word & 0x8000) >> 14;
+	const uint32_t banks = video.graphics.sprite_banks ? video.graphics.sprite_banks : 1;
+	const uint32_t bank = bank_bits < banks ? bank_bits : bank_bits % banks;   /* divides only past the ROM */
 	const int screen = bit(width_word, 11);
 	const int taken = (bit(flags, 13) && table_inline) ? 2 : 0;
 
@@ -1636,8 +1695,24 @@ static int draw_sprite(uint32_t entry, int x_offset, int y_offset, const area *i
 	memset(&video.dirty_rows[screen][video.shown_sprites ^ 1][first_dirty], 1, abs(y_end - y));
 	const bool excluded = outside->left <= outside->right && outside->top <= outside->bottom
 		&& left <= outside->right && right >= outside->left && top <= outside->bottom && bottom >= outside->top;
-	if (!from_ram && !sprite.indirect && !sprite.shadow && !video.extra_used && !excluded)
+	/* An indirect sprite's pens through a table of the pixels they put in the buffer (0xffff: transparent);
+	   such a sprite takes the general rows below where a pen would put 0, which the repeated-row copy
+	   would take for an empty column */
+	uint16_t lookup[256];
+	bool table_drawn = false;
+	if (sprite.indirect && !from_ram && !sprite.shadow && !video.extra_used && !excluded)
 	{
+		table_drawn = true;
+		for (int pen = 0; pen < (sprite.bits8 ? 256 : 16); pen++)
+		{
+			const int pixel = sprite.bits8 ? sprite.table[pen >> 4] | (pen & 0x0f) : sprite.table[pen];
+			lookup[pen] = (pixel & sprite.transparent_bits) == sprite.transparent_bits ? 0xffff : (uint16_t)pixel;
+			if (lookup[pen] == 0) table_drawn = false;
+		}
+	}
+	if (!from_ram && (!sprite.indirect || table_drawn) && !sprite.shadow && !video.extra_used && !excluded)
+	{
+		const uint16_t *const pens = table_drawn ? lookup : NULL;
 		uint16_t cache[WIDTH];
 		const int start = flip_x ? right : left;
 		const uint32_t x_phase = (uint32_t)((start - x) * x_delta) * (uint32_t)x_zoom;
@@ -1645,9 +1720,9 @@ static int draw_sprite(uint32_t entry, int x_offset, int y_offset, const area *i
 		sprite_columns map;
 		const bool reuse = packed_output && abs(y_end - y) >= 4;
 		const int visible_width = right - left + 1;
-		const bool paired = reuse && !half_scenery && visible_width >= 48 && abs(y_end - y) >= 32
+		const bool paired = !pens && reuse && !half_scenery && visible_width >= 48 && abs(y_end - y) >= 32
 			&& scenery_filter && scenery_filter(frame_address);
-		sprite_art *art = reuse && !paired && bits == 4 && s32_workers_count() == 0
+		sprite_art *art = !pens && reuse && !paired && bits == 4 && s32_workers_count() == 0
 			? cached_art(frame_address, source_width * 8, source_height, end_pen) : NULL;
 		unsigned source_y = phase >> 16;
 		if (reuse)
@@ -1661,8 +1736,9 @@ static int draw_sprite(uint32_t entry, int x_offset, int y_offset, const area *i
 				if (art) map.word[i] = col;
 				else
 				{
-					map.word[i] = col / (32 / bits);
-					map.shift[i] = 32 - bits - (col * bits % 32);
+					map.word[i] = (uint16_t)(bits == 4 ? col >> 3 : col >> 2);
+					map.shift[i] = (uint8_t)(32 - bits - ((col * bits) & 31));
+					map.skip[i] = (uint8_t)(map.shift[i] == 0 || map.shift[i] == 32 - bits ? end_pen : 0);
 				}
 			}
 		}
@@ -1673,9 +1749,10 @@ static int draw_sprite(uint32_t entry, int x_offset, int y_offset, const area *i
 			for (int row = y; row != y_end;)
 			{
 				const bool twice = ((row - origin_y) % 2 == 0) && row + y_delta != y_end;
+				VCOUNT(12, visible_width * (twice ? 2 : 1));
 				uint16_t (*rows)[WIDTH] = video.sprites[screen][video.shown_sprites ^ 1];
 				mapped_sprite_row(rows[row], &map, bank << 20, address, start, x_delta, bits,
-					end_pen, sprite.color, true, visible_width / 2, twice ? rows[row + y_delta] : NULL);
+					end_pen, sprite.color, true, visible_width / 2, twice ? rows[row + y_delta] : NULL, NULL);
 				const int lines = twice ? 2 : 1;
 				const int next = y_accumulator + lines * y_zoom;
 				address += source_width * (next >> 16);
@@ -1696,17 +1773,18 @@ static int draw_sprite(uint32_t entry, int x_offset, int y_offset, const area *i
 			{
 				if (repeat)
 					memset(&cache[left], 0, (right - left + 1) * sizeof(*cache));
+				VCOUNT(art ? 13 : paired ? 14 : reuse ? 15 : 16, visible_width);
 				if (art)
 					draw_cached_row(repeat ? cache : dst, decoded_pens(art, source_y, bank << 20, address),
 						map.word, start, x_delta, visible_width, sprite.color);
 				else if (paired)
 					mapped_sprite_row(repeat ? cache : dst, &map, bank << 20, address, start,
-						x_delta, bits, end_pen, sprite.color, true, visible_width / 2, NULL);
+						x_delta, bits, end_pen, sprite.color, true, visible_width / 2, NULL, NULL);
 				else if (reuse)
 					mapped_sprite_row(repeat ? cache : dst, &map, bank << 20, address, start,
-						x_delta, bits, end_pen, sprite.color, false, 0, NULL);
+						x_delta, bits, end_pen, sprite.color, false, 0, NULL, pens);
 				else direct_sprite_row(repeat ? cache : dst, bank, address, start, x_end, x_delta,
-					x_phase, x_zoom, sprite.bits8 ? 8 : 4, end_pen, sprite.color);
+					x_phase, x_zoom, sprite.bits8 ? 8 : 4, end_pen, sprite.color, pens);
 			}
 			if (repeat && !cached && reuse)
 			{
@@ -1722,11 +1800,12 @@ static int draw_sprite(uint32_t entry, int x_offset, int y_offset, const area *i
 			}
 			if ((cached || repeat) && reuse)
 			{
+				VCOUNT(17, visible_width);
 				for (int i = 0; i < run_count; i += 2)
 					memcpy(dst + runs[i], cache + runs[i], (runs[i+1] - runs[i]) * sizeof(*dst));
 			}
 			else if (cached || repeat)
-				for (int col = left; col <= right; col++)
+				for (int col = left; col <= right; VCOUNT(18, 1), col++)
 					if (cache[col])
 						dst[col] = cache[col];
 			cached = repeat;
@@ -1745,6 +1824,8 @@ static int draw_sprite(uint32_t entry, int x_offset, int y_offset, const area *i
 			if (video.extra_used)
 				sprite.extra_row = video.extra_pixels[screen][video.shown_sprites ^ 1][row];
 			sprite.outside_row = row >= outside->top && row <= outside->bottom;
+			VCOUNT(19, abs(x_end - x));
+			VCOUNT(from_ram ? 20 : sprite.shadow ? 21 : sprite.indirect ? (sprite.bits8 ? 23 : 22) : 11, abs(x_end - x));
 			draw_sprite_row(&sprite, from_ram, bank, address, x, x_end, x_delta, x_zoom, end_pen);
 		}
 		/* the zoom steps through the source rows */
@@ -2654,24 +2735,6 @@ static inline unsigned direct_pixel(const mixing *setup, const mix_layer *road, 
 	return packed_colors[color];
 }
 
-/* The road layer's pens (13 bits: palette row over pen) in the display format, filled a palette row at a time
-   as the frame first meets it; draw_direct clears it, as the road layer's palette setup can change between frames */
-static uint16_t road_colors[0x2000];
-static uint8_t road_row_ready[0x200];
-
-static inline unsigned road_color(const mix_layer *road, unsigned pen)
-{
-	if (pen >= 0x2000) return packed_colors[palette_color(0, road, (int)pen) & 0x7fff];
-	const unsigned row = pen >> 4;
-	if (!road_row_ready[row])
-	{
-		for (unsigned i = 0; i < 16; i++)
-			road_colors[row << 4 | i] = packed_colors[palette_color(0, road, (int)(row << 4 | i)) & 0x7fff];
-		road_row_ready[row] = 1;
-	}
-	return road_colors[pen];
-}
-
 /* One row of a scenery tile, each source column's pen (the tile's flips applied) and the colour it
    resolves to in the display format (0 where the pen is). The key holds everything the colour depends on
    but the scenery layer's palette setup, which is the same for the whole frame: the cache lives for one. */
@@ -2734,8 +2797,8 @@ static inline void draw_direct_row(const mixing *setup,
 		if (no_sprites && left && right)
 		{
 			VCOUNT(0, 2);
-			first = road_color(road, left);
-			second = left == right || frame_double ? first : road_color(road, right);    /* (2x2 keeps the even pixels) */
+			first = packed_colors[palette_color(0, road, left) & 0x7fff];
+			second = left == right || frame_double ? first : packed_colors[palette_color(0, road, right) & 0x7fff];    /* (2x2 keeps the even pixels) */
 		}
 		else if (no_sprites && !left && !right && scenery_filter)
 		{
@@ -2854,7 +2917,7 @@ static const road_strip *road_strip_at(road_strip *strips, const scrolled_row *r
 			strip->pens[i] = pen ? (cell & 0x1ff0) | pen : 0;
 			if (!pen) strip->opaque = false;
 			else strip->clear = false;
-			unsigned color = road_color(road, strip->pens[i]);
+			unsigned color = packed_colors[palette_color(0, road, strip->pens[i]) & 0x7fff];
 			strip->rgb[i] = color;
 			strip->indexed[i] = (uint8_t)color;
 		}
@@ -2862,8 +2925,6 @@ static const road_strip *road_strip_at(road_strip *strips, const scrolled_row *r
 	}
 	return strip;
 }
-
-#include "sprite_run.h"
 
 static inline bool visible_sprite(sprite_color *cache, const mixing *setup, const mix_layer *road,
 	unsigned sprite, unsigned *color)
@@ -2885,22 +2946,6 @@ static inline bool visible_sprite(sprite_color *cache, const mixing *setup, cons
 	}
 	*color = entry->color;
 	return *color <= 0xffff;
-}
-
-static bool mixer_c = false;    /* (CMIXER: the C loops where there are 68k ones) */
-
-void amiga_video_use_c_mixer(bool enabled)
-{
-	mixer_c = enabled;
-}
-
-bool amiga_video_c_mixer(void)
-{
-#ifdef SPRITE_RUN_ASM
-	return mixer_c;
-#else
-	return true;
-#endif
 }
 
 static inline int sprite_run(const uint16_t *sprites, uint16_t *out16, uint8_t *out8, const sprite_color *cache, int x)
@@ -3127,7 +3172,6 @@ static bool draw_direct(mixing *setup, int drawn)
 		return false;
 	for (int group = 0; group <= setup->grouping.mask; group++)
 		if (!setup->sprites[group].plain) return false;
-	memset(road_row_ready, 0, sizeof road_row_ready);
 	for (int y = 0; y < HEIGHT; y++)
 		if ((layers[LAYER_TEXT] && !video.layers[LAYER_TEXT].empty[y]) ||
 			(layers[LAYER_BITMAP] && !video.layers[LAYER_BITMAP].empty[y]))

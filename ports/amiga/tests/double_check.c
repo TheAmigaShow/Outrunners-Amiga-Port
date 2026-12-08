@@ -23,7 +23,7 @@ static bool rgb565;
 static uint8_t output[320 * 224 * 2 + 64], single[320 * 224 * 2], doubled[320 * 224 * 2], expected[320 * 224 * 2];
 static FILE *hashes;
 #ifdef HAVE_DIRECT_COUNT
-static unsigned long long single_paths[12];
+static unsigned long long single_paths[24];
 #endif
 static unsigned long frames, compared, mismatched, first_mismatch = ~0ul;
 
@@ -45,13 +45,13 @@ static void shown(void)
 	const size_t doubled_bytes = rgb565 ? bytes : 160 * 112;
 
 #ifdef HAVE_DIRECT_COUNT
-	unsigned long before[12];
+	unsigned long before[24];
 	memcpy(before, video_check_paths, sizeof before);
 #endif
 	requested_double = false;
 	s32_video_draw_frame();
 #ifdef HAVE_DIRECT_COUNT
-	for (int i = 0; i < 12; i++) single_paths[i] += video_check_paths[i] - before[i];
+	for (int i = 0; i < 24; i++) single_paths[i] += video_check_paths[i] - before[i];
 #endif
 	memcpy(single, output, bytes);
 #ifdef HAVE_DIRECT_COUNT
@@ -147,7 +147,7 @@ int main(int argc, char **argv)
 #endif
 #ifdef HAVE_DIRECT_COUNT
 	if (getenv("DOUBLE_PATHS"))
-		for (int i = 0; i < 12; i++) printf("\npath %d: %llu pixels, %.1f a frame", i, single_paths[i], (double)single_paths[i] / frames);
+		for (int i = 0; i < 24; i++) if (single_paths[i]) printf("\npath %d: %llu pixels, %.1f a frame", i, single_paths[i], (double)single_paths[i] / frames);
 #endif
 	putchar('\n');
 	return mismatched != 0;

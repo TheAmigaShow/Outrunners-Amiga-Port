@@ -115,4 +115,85 @@ __asm__(
 );
 #endif
 
+/* One row of a scaled ROM sprite into the sprite buffer, its columns mapped beforehand (video.c,
+   mapped_sprite_row): column i is the pen at bit 'shift[i]' of the source word 'word[i]', and is left
+   alone where it equals skip[i] (0 inside a word; at a word's first or last pen the end pen, which
+   is 0 for an opaque sprite). An indirect sprite's pens go through 'lookup' (0xffff: transparent);
+   otherwise pen 0 is transparent and the pixel is color | pen. dst steps by dx (+1 or -1). */
+static void sprite_columns_c(uint16_t *dst, const uint32_t *words, const uint16_t *word, const uint8_t *shift,
+	const uint8_t *skip, int count, int dx, const uint16_t *lookup, unsigned color, unsigned mask)
+{
+	for (int i = 0; i < count; i++, dst += dx)
+	{
+		const unsigned pen = (words[word[i]] >> shift[i]) & mask;
+		if (pen == skip[i])
+			continue;
+		if (lookup)
+		{
+			const uint16_t pixel = lookup[pen];
+			if (pixel != 0xffff) *dst = pixel;
+		}
+		else if (pen)
+			*dst = (uint16_t)(color | pen);
+	}
+}
+
+#if defined(ORUNNERS_AMIGA) && defined(__mc68000__) && !defined(ORUNNERS_C_MIXER)
+#define SPRITE_COLUMNS_ASM 1
+void s32_sprite_columns(uint16_t *dst, const uint32_t *words, const uint16_t *word, const uint8_t *shift,
+	const uint8_t *skip, int count, int dx, const uint16_t *lookup, unsigned color, unsigned mask);
+__asm__(
+"	.text\n"
+"	.even\n"
+"	.globl _s32_sprite_columns\n"
+"| (the arguments on the stack as declared; a0 dst, a1 words, a2 word, a3 shift, a4 skip, a5 lookup,\n"
+"|  d4 color, d5 dx in bytes, d6 mask, d7 count)\n"
+"_s32_sprite_columns:\n"
+"	movem.l d2-d7/a2-a5,-(sp)\n"
+"	movem.l 44(sp),a0-a4\n"
+"	move.l 64(sp),d7\n"
+"	move.l 68(sp),d5\n"
+"	add.l d5,d5\n"
+"	move.l 72(sp),a5\n"
+"	move.l 76(sp),d4\n"
+"	move.l 80(sp),d6\n"
+"	tst.l d7\n"
+"	jle 9f\n"
+"	cmp.w #0,a5\n"
+"	jeq 3f\n"
+"1:	move.w (a2)+,d0\n"
+"	move.l (a1,d0.w*4),d1\n"
+"	move.b (a3)+,d2\n"
+"	move.b (a4)+,d3\n"
+"	lsr.l d2,d1\n"
+"	and.l d6,d1\n"
+"	cmp.b d3,d1\n"
+"	jeq 2f\n"
+"	move.w (a5,d1.l*2),d0\n"
+"	cmp.w #-1,d0\n"
+"	jeq 2f\n"
+"	move.w d0,(a0)\n"
+"2:	add.l d5,a0\n"
+"	subq.l #1,d7\n"
+"	jne 1b\n"
+"	jra 9f\n"
+"3:	move.w (a2)+,d0\n"
+"	move.l (a1,d0.w*4),d1\n"
+"	move.b (a3)+,d2\n"
+"	move.b (a4)+,d3\n"
+"	lsr.l d2,d1\n"
+"	and.l d6,d1\n"
+"	jeq 4f\n"
+"	cmp.b d3,d1\n"
+"	jeq 4f\n"
+"	or.w d4,d1\n"
+"	move.w d1,(a0)\n"
+"4:	add.l d5,a0\n"
+"	subq.l #1,d7\n"
+"	jne 3b\n"
+"9:	movem.l (sp)+,d2-d7/a2-a5\n"
+"	rts\n"
+);
+#endif
+
 #endif

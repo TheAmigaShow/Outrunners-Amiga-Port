@@ -338,6 +338,21 @@ uint64_t sound_pcm22_sample_at(uint64_t time)
 	return time / 400000u * 441u + ((uint32_t)(time % 400000u) * 441u + 399999u) / 400000u;
 }
 
+/* value * 7 / 20, exact: a 32-bit multiply below 2^18 (no 64-bit multiply on the 68060, so GCC would
+   use a long divide), a real divide above. Checked against the C expression for every value. */
+static __attribute__((noinline)) uint32_t divide_20(uint32_t a)
+{
+	return a / 20u;
+}
+
+static inline int32_t scale_7_20(int32_t value)
+{
+	const int32_t n = value * 7;
+	const uint32_t a = n < 0 ? 0u - (uint32_t)n : (uint32_t)n;
+	const uint32_t q = a < 0x40000u ? ((a >> 2) * 52429u) >> 18 : divide_20(a);
+	return n < 0 ? -(int32_t)q : (int32_t)q;
+}
+
 void sound_compress_pair(int32_t *gain, int16_t *out, int32_t left, int32_t right)
 {
 	const int32_t peak = abs(left) > abs(right) ? abs(left) : abs(right);
@@ -400,12 +415,12 @@ static void mix_pcm_playback(uint64_t time)
 		int32_t left = count ? buffer->data[2 * at + 1] : 0;
 		int32_t right = count ? buffer->data[2 * at] : 0;
 		if (wide_channels == 1)
-			wide_mix[i] = (left + right) * 7 / 20;
+			wide_mix[i] = scale_7_20(left + right);
 		else if (compact_bank)
 		{
 			if (sides_together) left = right = left + right;
-			left = left * 7 / 20;
-			right = right * 7 / 20;
+			left = scale_7_20(left);
+			right = scale_7_20(right);
 			if (wide_channels)
 			{
 				wide_mix[2*i] = left;
@@ -415,13 +430,13 @@ static void mix_pcm_playback(uint64_t time)
 		}
 		else if (sides_together)
 		{
-			int16_t sample = (int16_t)((left + right) * 7 / 20);
+			int16_t sample = (int16_t)(scale_7_20(left + right));
 			sound.mix[2 * i] = sound.mix[2 * i + 1] = sample;
 		}
 		else
 		{
-			sound.mix[2 * i] = (int16_t)(left * 7 / 20);
-			sound.mix[2 * i + 1] = (int16_t)(right * 7 / 20);
+			sound.mix[2 * i] = (int16_t)(scale_7_20(left));
+			sound.mix[2 * i + 1] = (int16_t)(scale_7_20(right));
 		}
 		phase += count;
 		while (phase >= frames)

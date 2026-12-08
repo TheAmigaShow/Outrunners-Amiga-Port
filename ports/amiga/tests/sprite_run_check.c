@@ -6,6 +6,7 @@
    It prints a summary on the console and powers the machine off. */
 #define ORUNNERS_AMIGA 1
 #include "../sprite_run.h"
+#include <stddef.h>
 
 #define TTY  ((volatile uint32_t *)0xff008000)    /* goldfish TTY: PUT_CHAR */
 #define CTRL ((volatile uint32_t *)0xff009000)    /* virt controller: CMD at +4, 2 = halt */
@@ -49,6 +50,9 @@ static struct state
 	sprite_color cache[256];
 	uint16_t wide_c[322], wide_asm[322];
 	uint8_t narrow_c[322], narrow_asm[322];
+	uint32_t words[80];
+	uint16_t word_of[420], lookup[256], row_c[1300], row_asm[1300];
+	uint8_t shift_of[420], skip_of[420];
 } *const state = (struct state *)0x100000;
 #define seed (state->seed)
 #define sprites (state->sprites)
@@ -93,9 +97,57 @@ static void make_case(void)
 	}
 }
 
+/* A row of a scaled sprite: random source words (some ending the row), columns stepping through them
+   at a random zoom, 4 or 8 bits a pen, flipped or not, through a pen table or not */
+static unsigned long column_check(unsigned long *written)
+{
+	unsigned long wrong = 0;
+	for (int round = 0; round < 20000; round++)
+	{
+		const int bits = random() & 1 ? 8 : 4;
+		const unsigned mask = (1u << bits) - 1;
+		const unsigned end_pen = random() & 3 ? mask : 0;
+		for (int i = 0; i < 80; i++)
+		{
+			state->words[i] = random();
+			if ((random() & 7) == 0) state->words[i] |= mask;
+			if ((random() & 3) == 0) state->words[i] &= 0x0ff00ff0;
+		}
+		for (int i = 0; i < 256; i++)
+			state->lookup[i] = random() & 3 ? (uint16_t)(random() | 1) : 0xffff;
+		const unsigned step = 0x2000 + (random() & 0x3ffff);
+		const int count = (int)(random() % 420);
+		unsigned phase = random() & 0xffff;
+		int used = 0;
+		for (int i = 0; i < count; i++, phase += step)
+		{
+			unsigned col = phase >> 16;
+			if ((bits == 4 ? col >> 3 : col >> 2) >= 80) break;
+			state->word_of[i] = (uint16_t)(bits == 4 ? col >> 3 : col >> 2);
+			state->shift_of[i] = (uint8_t)(32 - bits - ((col * bits) & 31));
+			state->skip_of[i] = (uint8_t)(state->shift_of[i] == 0 || state->shift_of[i] == 32 - bits ? end_pen : 0);
+			used++;
+		}
+		const int dx = random() & 1 ? 1 : -1;
+		const uint16_t *lookup = random() & 1 ? state->lookup : NULL;
+		const unsigned color = 0x8000 | (random() & 0x7ff0);
+		for (int i = 0; i < 1300; i++) state->row_c[i] = state->row_asm[i] = 0x1234;
+		sprite_columns_c(state->row_c + 650, state->words, state->word_of, state->shift_of, state->skip_of, used, dx, lookup, color, mask);
+		s32_sprite_columns(state->row_asm + 650, state->words, state->word_of, state->shift_of, state->skip_of, used, dx, lookup, color, mask);
+		int same = 1;
+		for (int i = 0; i < 1300; i++)
+		{
+			if (state->row_c[i] != state->row_asm[i]) same = 0;
+			if (state->row_c[i] != 0x1234) (*written)++;
+		}
+		if (!same) wrong++;
+	}
+	return wrong;
+}
+
 int main(void)
 {
-	unsigned long cases = 0, runs = 0, written = 0, wrong = 0;
+	unsigned long cases = 0, runs = 0, written = 0, wrong = 0;    /* (runs, written: the sprite run summary) */
 	seed = 12345;
 	for (int round = 0; round < 3000; round++)
 	{
@@ -139,6 +191,13 @@ int main(void)
 			}
 		}
 	}
+	unsigned long column_pixels = 0;
+	const unsigned long column_wrong = column_check(&column_pixels);
+	put("sprite columns, 68k assembly against C: 20000 rows, ");
+	put_number(column_pixels);
+	put(" pixels written, ");
+	put_number(column_wrong);
+	put(column_wrong ? " DIFFERENT\n" : " different\n");
 	put("sprite run, 68k assembly against C: ");
 	put_number(cases);
 	put(" rows, ");
@@ -148,5 +207,5 @@ int main(void)
 	put(" pixels written, ");
 	put_number(wrong);
 	put(wrong ? " DIFFERENT\n" : " different\n");
-	return wrong != 0;
+	return wrong != 0 || column_wrong != 0;
 }
