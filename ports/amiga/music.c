@@ -283,6 +283,17 @@ static bool fill_audio(void)
 	amiga_profile_audio_end(profile_start);
 #endif
 	const bool ok = amiga_audio_queue(output, AUDIO_FRAMES, AUDIO_FRAMES - available_fx, available_fx - take);
+#ifdef ORUNNERS_PROFILE
+	{
+		/* (the blocks handed to AHI, those short of effects, and AHI running dry, per window) */
+		static unsigned last_drained;
+		const unsigned drained_now = amiga_audio_drained();
+		AMIGA_PROFILE_COUNT(AMIGA_PROFILE_AUDIO_BLOCKS, 1);
+		AMIGA_PROFILE_COUNT(AMIGA_PROFILE_SHORT_BLOCKS, take < AUDIO_FRAMES);
+		AMIGA_PROFILE_COUNT(AMIGA_PROFILE_AHI_DRAINS, drained_now - last_drained);
+		last_drained = drained_now;
+	}
+#endif
 	if (ok && trace)
 		opening_block(first, ready, take, AUDIO_FRAMES, amiga_audio_drained() != drains, music_selected, start, mixed);
 	if (ok && phase)
@@ -403,6 +414,7 @@ bool amiga_music_effects(const int32_t *mix, size_t count)
 	{
 		producer_waiting = true;
 		Permit();
+		AMIGA_PROFILE_COUNT(AMIGA_PROFILE_RING_WAITS, 1);
 		S32_PROFILE_ENTER(S32_PROFILE_WAIT);
 		Wait(1UL << notify_bit);
 		S32_PROFILE_LEAVE();

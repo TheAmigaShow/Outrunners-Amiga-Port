@@ -47,6 +47,7 @@ static void shown(void)
 #ifdef HAVE_DIRECT_COUNT
 	unsigned long before[24];
 	memcpy(before, video_check_paths, sizeof before);
+	const unsigned long faded_before = video_check_faded;
 #endif
 	requested_double = false;
 	s32_video_draw_frame();
@@ -60,7 +61,25 @@ static void shown(void)
 	requested_double = true;
 	s32_video_draw_frame();
 	memcpy(doubled, output, doubled_bytes);
-	fprintf(hashes, "%lu %016" PRIx64 " %016" PRIx64 "\n", frames, hash_of(single, bytes), hash_of(doubled, doubled_bytes));
+	fprintf(hashes, "%lu %016" PRIx64 " %016" PRIx64, frames, hash_of(single, bytes), hash_of(doubled, doubled_bytes));
+#ifdef HAVE_DIRECT_COUNT
+	if (video_check_faded != faded_before) fputs(" faded", hashes);    /* (the direct path drew a fade) */
+#endif
+	fputc('\n', hashes);
+	/* DOUBLE_FRAMES: the 1x1 frames of a list of frame numbers, one after another, to DOUBLE_FRAMES_OUT */
+	static unsigned char *listed;
+	static FILE *listed_out;
+	if (!listed && getenv("DOUBLE_FRAMES") && (listed = calloc(1 << 20, 1)))
+	{
+		FILE *list = fopen(getenv("DOUBLE_FRAMES"), "r");
+		unsigned long number;
+		while (list && fscanf(list, "%lu", &number) == 1)
+			if (number < (1 << 20)) listed[number] = 1;
+		if (list) fclose(list);
+		listed_out = fopen(getenv("DOUBLE_FRAMES_OUT"), "wb");
+	}
+	if (listed && listed_out && frames < (1 << 20) && listed[frames])
+		fwrite(single, 1, bytes, listed_out);
 	if (getenv("DOUBLE_DUMP") && frames % 500 == 0)
 	{
 		char name[512];
@@ -108,6 +127,7 @@ int main(int argc, char **argv)
 {
 #ifdef HAVE_DIRECT_COUNT
 	if (getenv("DOUBLE_PUMP")) s32_video_pump = no_pump;
+	if (getenv("EXACT_FADES")) s32_video_exact_fades(true);    /* (a fade by the general mixer, as before) */
 #endif
 	if (argc != 5)
 	{
@@ -149,7 +169,8 @@ int main(int argc, char **argv)
 	fclose(hashes);
 	printf("%lu frames drawn at 1x1 and 2x2 (%s)", frames, rgb565 ? "RGB565" : "8-bit");
 #ifdef HAVE_DIRECT_COUNT
-	printf("; %lu 2x2 frames by the direct path, %lu of them not the 1x1's pixels", compared, mismatched);
+	printf("; %lu 2x2 frames by the direct path (%lu in a fade), %lu of them not the 1x1's pixels", compared,
+		video_check_faded / 2, mismatched);
 	if (mismatched) printf(" (the first at frame %lu)", first_mismatch);
 #endif
 #ifdef HAVE_DIRECT_COUNT

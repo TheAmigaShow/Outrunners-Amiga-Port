@@ -62,6 +62,13 @@ void amiga_profile_start(void);
 void amiga_profile_tick(bool drawn, bool presented, bool doubled, bool half, unsigned scene);
 void amiga_profile_report(const char *const *scene_names, const char *display);
 const char *amiga_display_describe(void);
+enum { AMIGA_PROFILE_SOUND_FRAMES, AMIGA_PROFILE_EFFECTS_SAMPLES, AMIGA_PROFILE_EXTRA_FRAMES, AMIGA_PROFILE_RING_WAITS,
+	AMIGA_PROFILE_AUDIO_BLOCKS, AMIGA_PROFILE_SHORT_BLOCKS, AMIGA_PROFILE_AHI_DRAINS,
+	AMIGA_PROFILE_COUNTS };
+void amiga_profile_count(int which, uint32_t n);
+#define AMIGA_PROFILE_COUNT(which, n) amiga_profile_count(which, n)
+#else
+#define AMIGA_PROFILE_COUNT(which, n) ((void)0)
 #endif
 
 #endif

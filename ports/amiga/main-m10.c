@@ -119,6 +119,8 @@ static void sound_pump_until(bool requests_taken)
 	while (amiga_music_effects_lead() < RT_LEAD || (requests_taken && sound_request_pending() && extra++ < 4))
 	{
 		const uint64_t until = s32_frame_start(++rt_frame);
+		AMIGA_PROFILE_COUNT(AMIGA_PROFILE_SOUND_FRAMES, 1);
+		if (amiga_music_effects_lead() >= RT_LEAD) AMIGA_PROFILE_COUNT(AMIGA_PROFILE_EXTRA_FRAMES, 1);
 		if (rt_time_passes) rt_time_passes(until);
 		sound_chips_end_frame(until);
 		size_t count;
@@ -127,6 +129,7 @@ static void sound_pump_until(bool requests_taken)
 		S32_PROFILE_ENTER(S32_PROFILE_EFFECTS);
 		const int32_t *mix = sound_chips_wide_mix(&count);
 		queued = amiga_music_effects(mix, count);
+		AMIGA_PROFILE_COUNT(AMIGA_PROFILE_EFFECTS_SAMPLES, (uint32_t)count);
 		S32_PROFILE_LEAVE();
 		}
 		if (!queued)
@@ -663,7 +666,7 @@ static int run_game(int argc, char **argv)
 	char stack_probe;
 	static char data_probe;
 
-	bool pair_scenery = true, eager_sprites = false, half = false, live = false, require_pcm22 = false, use_pcm16 = false;
+	bool pair_scenery = true, eager_sprites = false, exact_fades = false, half = false, live = false, require_pcm22 = false, use_pcm16 = false;
 	int8_t *bank = NULL;
 	while (argc > 1)
 	{
@@ -673,6 +676,7 @@ static int run_game(int argc, char **argv)
 		else if (!strcmp(option, "FIXEDPACE")) adaptive_pacing = false;
 		else if (!strcmp(option, "FINE")) pair_scenery = false;
 		else if (!strcmp(option, "EAGER")) eager_sprites = true;
+		else if (!strcmp(option, "EXACTFADES")) exact_fades = true;
 		else if (!strcmp(option, "OPENINGTRACE")) trace_opening = audio_stats = true;
 		else if (!strcmp(option, "CHIMETRACE")) trace_chime = audio_stats = true;
 		else if (!strcmp(option, "AUDIOSTATS")) audio_stats = true;
@@ -694,7 +698,7 @@ static int run_game(int argc, char **argv)
 	}
 	if ((require_pcm22 && use_pcm16) || argc > 5 || (argc > 1 && strcmp(argv[1], "AGA") && strcmp(argv[1], "RTG") && strcmp(argv[1], "P96")))
 	{
-		fprintf(stderr, "Usage: OutRunners [AGA|RTG|P96] [assets-directory [benchmark-script [first-frame]]] [HALF] [FINE] [EAGER] [ADAPTIVE|FIXEDPACE] [LIVE] [PCM22|PCM16] [AUDIOSTATS] [CHIMETRACE] [OPENINGTRACE] [FXGUARD] [MENU30|FIXEDMENU] [FX512] [AGC] [TICKSOUND]\nDisplay check: OutRunners AGATEST or P96TEST\n");
+		fprintf(stderr, "Usage: OutRunners [AGA|RTG|P96] [assets-directory [benchmark-script [first-frame]]] [HALF] [FINE] [EAGER] [EXACTFADES] [ADAPTIVE|FIXEDPACE] [LIVE] [PCM22|PCM16] [AUDIOSTATS] [CHIMETRACE] [OPENINGTRACE] [FXGUARD] [MENU30|FIXEDMENU] [FX512] [AGC] [TICKSOUND]\nDisplay check: OutRunners AGATEST or P96TEST\n");
 		return 1;
 	}
 	if (argc > 1 && !strcmp(argv[1], "RTG")) display = AMIGA_RTG;
@@ -807,6 +811,7 @@ static int run_game(int argc, char **argv)
 		s32_video_set_scenery_filter(roadside_frame);
 		s32_video_pair_scenery_rows(pair_scenery);
 		s32_video_defer_sprites(!eager_sprites);
+		s32_video_exact_fades(exact_fades);
 		s32_video_show_screens(1);
 		amiga_display_target(half);
 		if (benchmark_script)

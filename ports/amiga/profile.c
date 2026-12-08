@@ -16,7 +16,7 @@
 
 extern struct Device *TimerBase;
 
-enum { WINDOW_TICKS = 300, WINDOWS = 512, SCENES = 5, PARTS = S32_PROFILE_PARTS };
+enum { WINDOW_TICKS = 150, WINDOWS = 1024, SCENES = 5, PARTS = S32_PROFILE_PARTS };
 
 static const char *const part_names[PARTS] = {
 	"game", "sound program", "sound chips", "effects mix", "tiles", "mixer", "sprite erase", "sprite draw",
@@ -29,6 +29,9 @@ static const char *const part_keys[PARTS] = {
 typedef struct
 {
 	uint32_t ticks, drawn, presented, doubled, half, elapsed, audio, switches;
+	uint32_t count[AMIGA_PROFILE_COUNTS];
+	uint64_t z80_cycles;
+	uint32_t z80_blocks, z80_slow;
 	uint32_t undrawn, undrawn_work;
 	uint32_t part[PARTS];
 	uint32_t scene_ticks[SCENES];
@@ -51,6 +54,17 @@ static uint64_t lost_windows;
 static totals scene_totals[SCENES], all;
 static double read_cost_us;
 static uint64_t all_switches;
+static uint32_t tick_count[AMIGA_PROFILE_COUNTS];
+extern uint32_t sound_profile_blocks, sound_profile_slow;
+uint64_t sound_profile_z80_clock(void);
+static uint64_t last_z80_clock;
+static uint32_t last_z80_blocks, last_z80_slow;
+
+/* The sound's own counts (AMIGA_PROFILE_SOUND_FRAMES and the rest), per window */
+void amiga_profile_count(int which, uint32_t n)
+{
+	if (running && which >= 0 && which < AMIGA_PROFILE_COUNTS) tick_count[which] += n;
+}
 
 static uint32_t clock_now(void)
 {
@@ -109,6 +123,10 @@ void amiga_profile_start(void)
 	tick_audio = tick_switches = 0;
 	last = tick_start = clock_now();
 	last_audio = audio_spent;
+	memset(tick_count, 0, sizeof tick_count);
+	last_z80_clock = sound_profile_z80_clock();
+	last_z80_blocks = sound_profile_blocks;
+	last_z80_slow = sound_profile_slow;
 	running = true;
 }
 
@@ -158,6 +176,15 @@ void amiga_profile_tick(bool drawn, bool presented, bool doubled, bool half, uns
 	}
 	for (int p = 0; p < PARTS; p++) w->part[p] += tick_part[p];
 	w->scene_ticks[scene]++;
+	for (int c = 0; c < AMIGA_PROFILE_COUNTS; c++) w->count[c] += tick_count[c];
+	memset(tick_count, 0, sizeof tick_count);
+	const uint64_t z80_clock = sound_profile_z80_clock();
+	w->z80_cycles += z80_clock - last_z80_clock;
+	w->z80_blocks += sound_profile_blocks - last_z80_blocks;
+	w->z80_slow += sound_profile_slow - last_z80_slow;
+	last_z80_clock = z80_clock;
+	last_z80_blocks = sound_profile_blocks;
+	last_z80_slow = sound_profile_slow;
 	add_totals(&scene_totals[scene], elapsed, drawn, presented, drawn && doubled, work);
 	add_totals(&all, elapsed, drawn, presented, drawn && doubled, work);
 	if (w->ticks == WINDOW_TICKS)
@@ -196,8 +223,19 @@ static void print_window(unsigned number, const window *w, const char *const *sc
 	for (int p = 0; p < PARTS; p++) printf(",%.2f", ms(w->part[p], w->ticks));
 	uint64_t logic = 0;
 	for (int p = S32_PROFILE_GAME; p <= S32_PROFILE_EFFECTS; p++) logic += w->part[p];
-	printf(",%.2f,%.2f,%.2f,%.1f\n", ms(w->audio, w->ticks), ms(logic, w->ticks),
+	printf(",%.2f,%.2f,%.2f,%.1f", ms(w->audio, w->ticks), ms(logic, w->ticks),
 		ms(w->undrawn_work, w->undrawn), (double)w->switches / w->ticks);
+	/* the sound's pace: its frames and effects samples a second (60 and 22050 keep real time), the frames
+	   run past the lead for a pending request, the waits for room in the ring, the Z80's emulated MHz and
+	   the share of its blocks that took the slow path */
+	printf(",%.1f,%.0f,%lu,%lu,%.2f,%.1f,%.1f,%lu,%lu\n",
+		seconds > 0 ? w->count[AMIGA_PROFILE_SOUND_FRAMES] / seconds : 0.0,
+		seconds > 0 ? w->count[AMIGA_PROFILE_EFFECTS_SAMPLES] / seconds : 0.0,
+		(unsigned long)w->count[AMIGA_PROFILE_EXTRA_FRAMES], (unsigned long)w->count[AMIGA_PROFILE_RING_WAITS],
+		seconds > 0 ? (double)w->z80_cycles / seconds / 1e6 : 0.0,
+		w->z80_blocks ? 100.0 * w->z80_slow / w->z80_blocks : 0.0,
+		seconds > 0 ? w->count[AMIGA_PROFILE_AUDIO_BLOCKS] / seconds : 0.0,
+		(unsigned long)w->count[AMIGA_PROFILE_SHORT_BLOCKS], (unsigned long)w->count[AMIGA_PROFILE_AHI_DRAINS]);
 }
 
 static void print_totals(const char *name, const totals *t)
@@ -237,7 +275,7 @@ void amiga_profile_report(const char *const *scene_names, const char *display)
 	printf("Profile windows of %u ticks, ms per tick:\n", WINDOW_TICKS);
 	printf("window,scene,pixels,ticks,ticks_per_s,frames_per_s,tick_ms");
 	for (int p = 0; p < PARTS; p++) printf(",%s", part_keys[p]);
-	puts(",audio_task,game_and_sound,undrawn_tick_work,timing_reads");
+	puts(",audio_task,game_and_sound,undrawn_tick_work,timing_reads,sound_frames_per_s,effects_samples_per_s,extra_sound_frames,ring_waits,z80_mhz,z80_slow_blocks_pct,audio_blocks_per_s,fx_short_blocks,ahi_drains");
 	for (unsigned i = 0; i < window_count; i++) print_window(i + 1, &windows[i], scene_names);
 	if (open_window.ticks) print_window(window_count + 1, &open_window, scene_names);
 	if (lost_windows) printf("(%llu more windows not kept; the totals have them)\n", (unsigned long long)lost_windows);

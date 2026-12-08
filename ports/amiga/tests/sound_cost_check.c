@@ -55,7 +55,17 @@ static void frame_done(void)
 		all_hash = (all_hash ^ (uint32_t)mix[i]) * 0x100000001b3ull;
 		if (mix[i]) sounding++;
 	}
-	fprintf(hashes, "%lu %zu %016" PRIx64 " %016" PRIx64 "\n", frames, count, hash, sound_board_state_hash());
+	/* (then the host microseconds of this frame: sound program and chips, frame end, everything) */
+	static LONGLONG last_sound, last_frame, last_now;
+	const LONGLONG at = now();
+	LARGE_INTEGER f;
+	QueryPerformanceFrequency(&f);
+	const double us = 1e6 / (double)f.QuadPart;
+	fprintf(hashes, "%lu %zu %016" PRIx64 " %016" PRIx64 " %.0f %.0f %.0f\n", frames, count, hash, sound_board_state_hash(),
+		(double)(sound_ticks - last_sound) * us, (double)(frame_ticks - last_frame) * us, last_now ? (double)(at - last_now) * us : 0.0);
+	last_sound = sound_ticks;
+	last_frame = frame_ticks;
+	last_now = at;
 	frames++;
 	if (program_frames() >= wanted)
 		program_stop();

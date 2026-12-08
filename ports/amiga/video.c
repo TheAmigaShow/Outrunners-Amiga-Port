@@ -2778,13 +2778,77 @@ typedef struct sky_band
 	sky_shade shades[16];
 } sky_band;
 
+/* A fade on the direct path: the mixer's colour offset, the same for every layer the path draws, applied
+   as the general mixer does (offset, a shadow's halving, then the clamp) through per-channel tables:
+   prepare_mix's faded set and its shadowed twin here. NULL when there is no offset. */
+static const uint16_t (*direct_fade)[32];
+static uint16_t direct_fade_shadow[3][32];
+static bool exact_fades;    /* (s32_video_exact_fades: a fade leaves the direct path for the general mixer, as before) */
+
+void s32_video_exact_fades(bool exact)
+{
+	exact_fades = exact;
+}
+
+static void make_fade_shadow(const int offset[3])
+{
+	for (int channel = 0; channel < 3; ++channel)
+		for (int c = 0; c < 32; ++c)
+		{
+			const int level = shift_down(c + offset[channel], 1);
+			direct_fade_shadow[channel][c] = packed_colors[(level < 0 ? 0 : level > 31 ? 31 : level) << (5 * channel)];
+		}
+}
+
+#ifdef FADE_REFERENCE
+/* (tests: the general mixer's own arithmetic in place of the tables, to compare frames with) */
+static int fade_reference_offset[3];
+static unsigned fade_reference(unsigned color, bool shadow)
+{
+	int red = (int)(color & 31) + fade_reference_offset[0];
+	int green = (int)((color >> 5) & 31) + fade_reference_offset[1];
+	int blue = (int)(color >> 10) + fade_reference_offset[2];
+	if (shadow)
+	{
+		red = shift_down(red, 1);
+		green = shift_down(green, 1);
+		blue = shift_down(blue, 1);
+	}
+	red = red > 31 ? 31 : (red > 0 ? red : 0);
+	green = green > 31 ? 31 : (green > 0 ? green : 0);
+	blue = blue > 31 ? 31 : (blue > 0 ? blue : 0);
+	return packed_colors[red | green << 5 | blue << 10];
+}
+#endif
+
+/* An RGB555 colour in the display format, and the same colour under a shadow */
+static inline unsigned direct_color(unsigned color)
+{
+#ifdef FADE_REFERENCE
+	if (direct_fade) return fade_reference(color, false);
+#endif
+	if (!direct_fade) return packed_colors[color];
+	return direct_fade[0][color & 31] | direct_fade[1][(color >> 5) & 31] | direct_fade[2][color >> 10];
+}
+
+static inline unsigned direct_shadow(unsigned color)
+{
+#ifdef FADE_REFERENCE
+	if (direct_fade) return fade_reference(color, true);
+#endif
+	if (!direct_fade) return packed_colors[(color & 0x7bde) >> 1];
+	return direct_fade_shadow[0][color & 31] | direct_fade_shadow[1][(color >> 5) & 31] | direct_fade_shadow[2][color >> 10];
+}
+
 /* RGB sums cover sixteen source pixels. Retain the half-step available in
-   RGB565 green; use the same channel ordering as the regular output palette. */
+   RGB565 green; use the same channel ordering as the regular output palette.
+   (In a fade, the average's RGB555 colour takes the offset.) */
 static uint16_t pack_sky(unsigned red, unsigned green, unsigned blue, bool shadow)
 {
 	const unsigned r = (red + 8) >> 4, b = (blue + 8) >> 4;
 	const unsigned green5 = (green + 8) >> 4;
 	const unsigned color = r | (green5 << 5) | (b << 10);
+	if (direct_fade) return (uint16_t)(shadow ? direct_shadow(color) : direct_color(color));
 	if (shadow) return packed_colors[(color & 0x7bde) >> 1];
 	if (!packed_565) return packed_colors[color];
 	const unsigned g = (green + 4) >> 3;
@@ -2876,9 +2940,8 @@ static inline unsigned direct_pixel(const mixing *setup, const mix_layer *road, 
 	if (shade && layer == sky) return shadow ? shade->shadow : shade->normal;
 	unsigned color = palette_color(0, layer, pen) & 0x7fff;
 	/* Mask each RGB555 channel's low bit before halving. This is the plain
-	   arcade shadow, including when a flag darkens another sprite. */
-	if (shadow) color = (color & 0x7bde) >> 1;
-	return packed_colors[color];
+	   arcade shadow, including when a flag darkens another sprite. (direct_shadow) */
+	return shadow ? direct_shadow(color) : direct_color(color);
 }
 
 /* One row of a scenery tile, each source column's pen (the tile's flips applied) and the colour it
@@ -2911,7 +2974,7 @@ static const sky_strip *sky_strip_at(sky_strip *strips, const zoomed_row *row, u
 		for (unsigned column = 0; column < 16; column++)
 		{
 			const unsigned pen = pixels ? pixels[line * 16 + (column ^ flip)] : 0;
-			const unsigned color = pen ? packed_colors[palette_color(0, sky, (cell & 0x1ff0) | pen) & 0x7fff] : 0;
+			const unsigned color = pen ? direct_color(palette_color(0, sky, (cell & 0x1ff0) | pen) & 0x7fff) : 0;
 			strip->pens[column] = (uint8_t)pen;
 			strip->rgb[column] = (uint16_t)color;
 			strip->indexed[column] = (uint8_t)color;
@@ -2933,7 +2996,7 @@ static inline void draw_direct_row(const mixing *setup,
 {
 	const uint16_t *sprites = video.sprites[0][video.shown_sprites][y];
 	uint8_t *out8 = (uint8_t *)packed_output + 320 * y;
-	const unsigned background = packed_colors[palette_color(0, back, backdrop) & 0x7fff];
+	const unsigned background = direct_color(palette_color(0, back, backdrop) & 0x7fff);
 	uint16_t *out16 = packed_565 ? (uint16_t *)packed_output + 320 * y : NULL;
 	for (int x = start; x < end; x += 2)
 	{
@@ -2943,8 +3006,8 @@ static inline void draw_direct_row(const mixing *setup,
 		if (no_sprites && left && right)
 		{
 			VCOUNT(0, 2);
-			first = packed_colors[palette_color(0, road, left) & 0x7fff];
-			second = left == right || frame_double ? first : packed_colors[palette_color(0, road, right) & 0x7fff];    /* (2x2 keeps the even pixels) */
+			first = direct_color(palette_color(0, road, left) & 0x7fff);
+			second = left == right || frame_double ? first : direct_color(palette_color(0, road, right) & 0x7fff);    /* (2x2 keeps the even pixels) */
 		}
 		else if (no_sprites && !left && !right && scenery_filter)
 		{
@@ -2974,8 +3037,8 @@ static inline void draw_direct_row(const mixing *setup,
 				{
 					uint16_t a, b;
 					sky_pens(sky_row, x, &a, &b);
-					first = packed_colors[palette_color(0, a ? sky : back, a ? a : backdrop) & 0x7fff];
-					second = a == b ? first : packed_colors[palette_color(0, b ? sky : back, b ? b : backdrop) & 0x7fff];
+					first = direct_color(palette_color(0, a ? sky : back, a ? a : backdrop) & 0x7fff);
+					second = a == b ? first : direct_color(palette_color(0, b ? sky : back, b ? b : backdrop) & 0x7fff);
 				}
 			}
 		}
@@ -3063,7 +3126,7 @@ static const road_strip *road_strip_at(road_strip *strips, const scrolled_row *r
 			strip->pens[i] = pen ? (cell & 0x1ff0) | pen : 0;
 			if (!pen) strip->opaque = false;
 			else strip->clear = false;
-			unsigned color = packed_colors[palette_color(0, road, strip->pens[i]) & 0x7fff];
+			unsigned color = direct_color(palette_color(0, road, strip->pens[i]) & 0x7fff);
 			strip->rgb[i] = color;
 			strip->indexed[i] = (uint8_t)color;
 		}
@@ -3104,8 +3167,7 @@ static inline bool visible_sprite(sprite_color *cache, const mixing *setup, cons
 		if ((sprite & 0x7fff) != 0x7fff && (pen & 0x7ffe) != setup->shadow_pen && sp->priority > road->priority)
 		{
 			unsigned c = palette_color(0, sp, pen) & 0x7fff;
-			if (~sprite & setup->shadow_mask) c = (c & 0x7bde) >> 1;
-			entry->color = packed_colors[c];
+			entry->color = (~sprite & setup->shadow_mask) ? direct_shadow(c) : direct_color(c);
 		}
 	}
 	*color = entry->color;
@@ -3135,7 +3197,7 @@ static uint16_t *group_colors(color_groups *groups, const mix_layer *layer, unsi
 	if (groups->key[slot] != group + 1)
 	{
 		for (unsigned pen = 1; pen < 16; pen++)
-			groups->rgb[slot][pen] = packed_colors[palette_color(0, layer, (int)((cell & 0x1ff0) | pen)) & 0x7fff];
+			groups->rgb[slot][pen] = direct_color(palette_color(0, layer, (int)((cell & 0x1ff0) | pen)) & 0x7fff);
 		groups->key[slot] = (uint16_t)(group + 1);
 	}
 	return groups->rgb[slot];
@@ -3248,7 +3310,7 @@ static void direct_spans(road_strip *strips, sky_strip *skies, sprite_color *col
 		while (x < 320 && (sprites[x] & sprites[x + 1]) == 0xffff) x += 2;
 		if (x != first && out16 && groups && (shade || native_scale))
 			road_tiles(groups, road, sky, sky_row, row, out16, first, x,
-				packed_colors[palette_color(0, back, backdrop) & 0x7fff], shade);
+				direct_color(palette_color(0, back, backdrop) & 0x7fff), shade);
 		else if (x != first)
 		{
 			int i = first;
@@ -3270,7 +3332,7 @@ static void direct_spans(road_strip *strips, sky_strip *skies, sprite_color *col
 				{
 					n &= ~1;
 					VCOUNT(5, n);
-					unsigned background = packed_colors[palette_color(0, back, backdrop) & 0x7fff];
+					unsigned background = direct_color(palette_color(0, back, backdrop) & 0x7fff);
 					native_scenery_span(skies, sky_row, sky, background, i, i+n, out16, out8);
 				}
 				else if ((shade || native_scale) && n >= 2)
@@ -3286,7 +3348,7 @@ static void direct_spans(road_strip *strips, sky_strip *skies, sprite_color *col
 					}
 					else
 					{
-						unsigned background = packed_colors[palette_color(0, back, backdrop) & 0x7fff];
+						unsigned background = direct_color(palette_color(0, back, backdrop) & 0x7fff);
 						native_scenery_span(skies, sky_row, sky, background, i, i+n, out16, out8);
 					}
 					if (out16) road_over(out16 + i, strip->pens + at, strip->rgb + at, n);
@@ -3355,6 +3417,7 @@ static void direct_spans(road_strip *strips, sky_strip *skies, sprite_color *col
    output, or packed into the 160 pens of row y / 2 that the 2x2 chunky-to-planar reads in the 8-bit one */
 #ifdef S32_VIDEO_CHECK
 static unsigned long video_check_direct;    /* (ports/amiga/tests/double_check.c: frames the direct path drew) */
+static unsigned long video_check_faded;     /* (and those of them in a fade) */
 #endif
 
 static void double_direct_row(int y)
@@ -3461,15 +3524,39 @@ static bool draw_direct(mixing *setup, int drawn)
 	const mix_layer *sky = layers[LAYER_NBG0];
 	const mix_layer *road = layers[LAYER_NBG2];
 	const mix_layer *back = layers[LAYER_BACKDROP];
-	if (!sky || !road || !road->plain || !sky->plain || !back->plain || road->priority <= sky->priority)
+	if (!sky || !road || road->priority <= sky->priority)
 		return false;
+	/* plain, or a fade: no blending, and one colour offset for the scenery, the road, the backdrop and
+	   every sprite group (the general mixer's arithmetic, by direct_color's tables) */
+	bool plain = road->plain && sky->plain && back->plain;
 	for (int group = 0; group <= setup->grouping.mask; group++)
-		if (!setup->sprites[group].plain) return false;
+		plain = plain && setup->sprites[group].plain;
+	if (!plain)
+	{
+		const int (*const offsets)[3] = setup->offsets;
+		const int *fade = offsets[road->offsets];
+		if (exact_fades || road->blend || sky->blend || back->blend)
+			return false;
+		const mix_layer *const faded[3] = { road, sky, back };
+		for (int i = 0; i < 3; i++)
+			if (memcmp(offsets[faded[i]->offsets], fade, sizeof offsets[0])) return false;
+		for (int group = 0; group <= setup->grouping.mask; group++)
+			if (memcmp(offsets[setup->sprites[group].offsets], fade, sizeof offsets[0])) return false;
+		direct_fade = setup->faded[road->offsets];
+		make_fade_shadow(fade);
+#ifdef FADE_REFERENCE
+		memcpy(fade_reference_offset, fade, sizeof fade_reference_offset);
+#endif
+#ifdef S32_VIDEO_CHECK
+		video_check_faded++;
+#endif
+	}
 	for (int y = 0; y < HEIGHT; y++)
 		if ((layers[LAYER_TEXT] && !video.layers[LAYER_TEXT].empty[y]) ||
 			(layers[LAYER_BITMAP] && !video.layers[LAYER_BITMAP].empty[y]))
 		{
 			draw_overlay_scene(setup, layers[LAYER_TEXT], layers[LAYER_BITMAP], road, sky, back);
+			direct_fade = NULL;
 #ifdef S32_VIDEO_CHECK
 			video_check_direct++;
 #endif
@@ -3503,6 +3590,7 @@ static bool draw_direct(mixing *setup, int drawn)
 			if (frame_double) double_direct_row(y);
 		}
 	}
+	direct_fade = NULL;
 #ifdef S32_VIDEO_CHECK
 	video_check_direct++;
 #endif

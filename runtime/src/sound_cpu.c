@@ -104,8 +104,14 @@ static void time_next_timer(void)
 	sound_next_timer_z80 = cycle;
 }
 
+#ifdef ORUNNERS_PROFILE
+extern uint32_t sound_profile_slow;
+#endif
 static void z80_block_events(int cycles, int fetches)
 {
+#ifdef ORUNNERS_PROFILE
+	sound_profile_slow++;
+#endif
 	for (;;)
 	{
 		const uint64_t time = board_time(sound_z80.clock);
@@ -127,8 +133,20 @@ static void z80_block_events(int cycles, int fetches)
 	sound_z80.refresh += (uint32_t)fetches;
 }
 
+#ifdef ORUNNERS_PROFILE
+/* (the profiling build: the Z80's blocks, those that took the slow path, and its clock, per window) */
+uint32_t sound_profile_blocks, sound_profile_slow;
+uint64_t sound_profile_z80_clock(void)
+{
+	return sound_z80.clock;
+}
+#endif
+
 void z80_block(int cycles, int fetches)
 {
+#ifdef ORUNNERS_PROFILE
+	sound_profile_blocks++;
+#endif
 	if (sound_z80.attention || sound_z80.clock >= sound_next_timer_z80)
 	{
 		z80_block_events(cycles, fetches);
