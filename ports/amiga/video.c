@@ -2926,6 +2926,24 @@ static const road_strip *road_strip_at(road_strip *strips, const scrolled_row *r
 	return strip;
 }
 
+static inline void fill_rgb(uint16_t *out, unsigned color, int n)
+{
+	for (int k = 0; k < n; k++) out[k] = (uint16_t)color;
+}
+
+/* A road strip's pixels over what is already there: its pen 0 shows it */
+static inline void road_over(uint16_t *out, const uint16_t *pens, const uint16_t *rgb, int n)
+{
+	for (int k = 0; k < n; k++)
+		if (pens[k]) out[k] = rgb[k];
+}
+
+static inline void road_over8(uint8_t *out, const uint16_t *pens, const uint8_t *indexed, int n)
+{
+	for (int k = 0; k < n; k++)
+		if (pens[k]) out[k] = indexed[k];
+}
+
 static inline bool visible_sprite(sprite_color *cache, const mixing *setup, const mix_layer *road,
 	unsigned sprite, unsigned *color)
 {
@@ -2994,6 +3012,25 @@ static void direct_spans(road_strip *strips, sky_strip *skies, sprite_color *col
 					unsigned background = packed_colors[palette_color(0, back, backdrop) & 0x7fff];
 					native_scenery_span(skies, sky_row, sky, background, i, i+n, out16, out8);
 				}
+				else if ((shade || native_scale) && n >= 2)
+				{
+					/* Road with holes over the scenery: the scenery span first, then the road's
+					   pixels over it (what direct_pixel gives a sprite-free pixel, pair by pair) */
+					n &= ~1;
+					VCOUNT(8, n);
+					if (shade)
+					{
+						if (out16) fill_rgb(out16 + i, shade->normal, n);
+						else memset(out8 + i, (uint8_t)shade->normal, (size_t)n);
+					}
+					else
+					{
+						unsigned background = packed_colors[palette_color(0, back, backdrop) & 0x7fff];
+						native_scenery_span(skies, sky_row, sky, background, i, i+n, out16, out8);
+					}
+					if (out16) road_over(out16 + i, strip->pens + at, strip->rgb + at, n);
+					else road_over8(out8 + i, strip->pens + at, strip->indexed + at, n);
+				}
 				else
 				{
 					if (n & 1)
@@ -3051,16 +3088,6 @@ static void direct_spans(road_strip *strips, sky_strip *skies, sprite_color *col
 	}
 }
 
-/* Sampling only chooses the implementation; either path resolves the same pixels.
-   Long stretches of empty sprite buffer are cheaper with the straight row loop. */
-static bool foreground_is_dense(void)
-{
-	unsigned occupied = 0;
-	for (int y = 4; y < HEIGHT; y += 8)
-		for (int x = 4; x < 320; x += 16)
-			occupied += video.sprites[0][video.shown_sprites][y][x] != 0xffff;
-	return occupied * 4 >= (HEIGHT / 8) * 20;
-}
 
 /* 2x2 (frame_double): the direct path draws the even rows whole, as 1x1 draws them; each such row then
    becomes what the sampled mixer makes of it, its even pixels: doubled across and down in the 16-bit
@@ -3187,7 +3214,7 @@ static bool draw_direct(mixing *setup, int drawn)
 	const scrolled_layer road_map = prepare_scrolled(2);
 	sky_band band = { .map_row = -1, .cell = -1 };
 	bool in_sky = scenery_filter != NULL;
-	if (scenery_filter && foreground_is_dense())
+	if (scenery_filter)    /* (spans beat the pair loop now at any sprite density) */
 		draw_dense_road(setup, road, sky, back, &sky_map, &road_map);
 	else
 	{
