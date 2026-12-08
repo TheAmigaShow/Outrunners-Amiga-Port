@@ -503,6 +503,8 @@ int assets_read_sprites(const char *folder, void (*progress)(const char *))
 		key = prepared_key(folder, names, sheet_count, pieces, piece_count);
 		if ((prepared = load_prepared(folder, key)) != 0 && progress)
 			progress("Loaded prepared sprites");
+		else if (progress)
+			progress("Preparing sprites once; later launches skip this");
 	}
 	/* each sheet's pieces into their blocks: their pens as the chip's words */
 	for (int sheet = 0; read && !prepared && sheet < sheet_count; sheet++)
@@ -511,10 +513,17 @@ int assets_read_sprites(const char *folder, void (*progress)(const char *))
 		png_image image;
 		const char *wrong;
 
-		if (progress && (sheet % 16 == 0 || sheet + 1 == sheet_count))
+		if (progress && (sheet % 8 == 0 || sheet + 1 == sheet_count))
 		{
-			char message[80];
-			snprintf(message, sizeof(message), "Preparing sprite sheet %d of %d", sheet + 1, sheet_count);
+			/* a bar of 20 marks and the share done: the Amiga's loading window writes each such line over
+			   the last one (ports/amiga/loading.c), a log keeps them all */
+			char message[80], bar[21];
+			const int percent = (sheet + 1) * 100 / sheet_count;
+
+			for (int mark = 0; mark < 20; mark++)
+				bar[mark] = mark < percent / 5 ? '#' : '.';
+			bar[20] = 0;
+			snprintf(message, sizeof(message), "Sprites [%s] %3d%%  %d/%d", bar, percent, sheet + 1, sheet_count);
 			progress(message);
 		}
 		snprintf(png_path, sizeof(png_path), "sprites/%s.png", names[sheet]);

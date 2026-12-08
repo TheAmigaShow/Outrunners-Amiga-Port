@@ -13,6 +13,22 @@ static struct GfxBase *loading_graphics;
 
 static struct Window *window;
 static int next_y;
+/* a progress line ("Name [###...] NN%"): where the last one was drawn, so the next of the same name is
+   written over it rather than below it */
+static char progress_name[16];
+static int progress_y = -1;
+
+static bool progress_line(const char *text, char name[16])
+{
+	const char *bracket = strstr(text, " [");
+	size_t length = bracket ? (size_t)(bracket - text) : 0;
+
+	if (!bracket || length == 0 || length >= 16 || !strchr(bracket, '%'))
+		return false;
+	memcpy(name, text, length);
+	name[length] = 0;
+	return true;
+}
 
 bool amiga_loading_open(void)
 {
@@ -52,6 +68,24 @@ void amiga_loading_line(const char *text)
 	const int right = window->Width - window->BorderRight - 3;
 	const int bottom = window->Height - window->BorderBottom - 2;
 	if (right < x || rp->TxHeight == 0 || bottom - top + 1 < rp->TxHeight) return;
+	char name[16];
+	const bool is_progress = progress_line(text, name);
+	if (is_progress && progress_y >= top && !strcmp(name, progress_name))
+	{
+		/* over the last line of this progress: cleared, then written again in its place */
+		const UBYTE pen = rp->FgPen;
+		SetAPen(rp, rp->BgPen);
+		RectFill(rp, x, progress_y, right, progress_y + rp->TxHeight - 1);
+		SetAPen(rp, pen);
+		Move(rp, x, progress_y + rp->TxBaseline);
+		struct TextExtent extent;
+		const unsigned count = TextFit(rp, text, strlen(text), &extent, NULL, 1, right - x + 1, rp->TxHeight);
+		Text(rp, text, count);
+		return;
+	}
+	progress_y = -1;
+	if (is_progress)
+		strcpy(progress_name, name);
 	size_t len = strlen(text);
 	while (len)
 	{
@@ -63,6 +97,8 @@ void amiga_loading_line(const char *text)
 			ScrollRaster(rp, 0, rp->TxHeight, x, top, right, bottom);
 			next_y -= rp->TxHeight;
 		}
+		if (is_progress && progress_y < 0)
+			progress_y = next_y;
 		Move(rp, x, next_y + rp->TxBaseline);
 		Text(rp, text, count);
 		next_y += rp->TxHeight;
