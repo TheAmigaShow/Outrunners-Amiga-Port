@@ -103,11 +103,20 @@ static uint64_t rt_frame;
 enum { RT_LEAD = 1280 };    /* effects frames kept ready: 58 ms at 22050 Hz, more than two AHI blocks */
 extern void (*s32_video_pump)(void);    /* (video.c) */
 
-static void sound_pump(void)
+/* The game sends one sound request a vertical blank to each screen's command byte, which the sound program
+   clears as it takes it. It never checks: in step with the game the sound program has always run by then.
+   Here a pending request gets the sound moved on, past the target lead if need be, so none is overwritten. */
+static bool sound_request_pending(void)
+{
+	return s32_z80_read(0xe700) != 0 || s32_z80_read(0xe800) != 0;
+}
+
+static void sound_pump_until(bool requests_taken)
 {
 	if (!rt_sound || rt_pumping || rt_failed) return;
 	rt_pumping = true;
-	while (amiga_music_effects_lead() < RT_LEAD)
+	unsigned extra = 0;
+	while (amiga_music_effects_lead() < RT_LEAD || (requests_taken && sound_request_pending() && extra++ < 4))
 	{
 		const uint64_t until = s32_frame_start(++rt_frame);
 		if (rt_time_passes) rt_time_passes(until);
@@ -127,6 +136,11 @@ static void sound_pump(void)
 		}
 	}
 	rt_pumping = false;
+}
+
+static void sound_pump(void)
+{
+	sound_pump_until(false);
 }
 
 static bool effects_need_time(enum audio_scene scene)
@@ -526,7 +540,7 @@ static void frame_done(void)
 	bool queued;
 	if (rt_sound)
 	{
-		sound_pump();
+		sound_pump_until(true);
 		queued = !rt_failed;
 	}
 	else
