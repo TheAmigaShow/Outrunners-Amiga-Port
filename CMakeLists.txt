@@ -286,6 +286,17 @@ if(ORUNNERS_DECOMPILED AND ORUNNERS_SOUND_DECOMPILED)
 	if(NOT CMAKE_CROSSCOMPILING)
 		add_executable(orunners_amiga_music EXCLUDE_FROM_ALL ports/amiga/render_music.c)
 		target_link_libraries(orunners_amiga_music PRIVATE orunners_game orunners_sound)
+		# The Amiga's sound banks (sound/pcm22.bin and sound/music.ima), made on the player's computer from the
+		# player's ROM set with the game's assets (ports/amiga/maker): prepare_pcm22.py's and prepare_music.py's
+		# bytes without Python or FFmpeg. A command line
+		add_executable(orunners_amiga_maker ports/amiga/maker/main.c ports/amiga/render_music.c)
+		target_compile_definitions(orunners_amiga_maker PRIVATE ORUNNERS_AMIGA_MAKER)
+		target_link_libraries(orunners_amiga_maker PRIVATE orunners_game orunners_sound orunners_extract)
+		if(NOT MSVC)
+			target_compile_options(orunners_amiga_maker PRIVATE -ffp-contract=off)
+			target_link_libraries(orunners_amiga_maker PRIVATE m)
+		endif()
+		set_target_properties(orunners_amiga_maker PROPERTIES OUTPUT_NAME "OutRunners Amiga")
 	endif()
 	add_executable(orunners_game_headless ports/headless/main.c)
 	target_link_libraries(orunners_game_headless PRIVATE orunners_game orunners_sound)
