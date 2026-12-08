@@ -490,8 +490,15 @@ int assets_read_sprites(const char *folder, void (*progress)(const char *))
 		if (!read)
 			snprintf(assets_problem, ASSETS_PROBLEM_SIZE, "no memory for the sprites");
 	}
-	/* the prepared file, when a load before this one left it and nothing has changed since */
-	if (read)
+	/* the prepared file, when a load before this one left it and nothing has changed since (the Amiga's:
+	   the other ports load the assets pack, or decode the PNGs fast enough) */
+	const int keep_prepared =
+#ifdef ORUNNERS_AMIGA
+		1;
+#else
+		0;
+#endif
+	if (read && keep_prepared)
 	{
 		key = prepared_key(folder, names, sheet_count, pieces, piece_count);
 		if ((prepared = load_prepared(folder, key)) != 0 && progress)
@@ -546,7 +553,7 @@ int assets_read_sprites(const char *folder, void (*progress)(const char *))
 		}
 		png_free(&image);
 	}
-	if (read && !prepared)
+	if (read && !prepared && keep_prepared)
 	{
 		if (progress) progress("Saving prepared sprites");
 		if (!save_prepared(folder, key) && progress)
