@@ -21,6 +21,7 @@
 #include "s32/multipcm.h"
 #include "s32/ym3438.h"
 #include "s32/byte_order.h"
+#include "s32/profile.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -113,12 +114,16 @@ static void fm_catch_up(uint64_t time)
 		}
 		return;
 	}
+	if (sound.fm_samples >= due)
+		return;
+	S32_PROFILE_ENTER(S32_PROFILE_SOUND_CHIPS);
 	while (sound.fm_samples < due)
 	{
 		s32_fm_generate(&sound.fm, out);
 		append(&sound.fm_buffer, out[0], out[1]);
 		sound.fm_samples++;
 	}
+	S32_PROFILE_LEAVE();
 }
 
 uint64_t sound_next_timer = NO_TIMER;
@@ -191,6 +196,9 @@ static void pcm_catch_up(uint64_t time)
 	int32_t first[256];
 	int32_t second[256];
 
+	if (sound.pcm_samples >= due)
+		return;
+	S32_PROFILE_ENTER(S32_PROFILE_SOUND_CHIPS);
 	while (sound.pcm_samples < due)
 	{
 		const int count = due - sound.pcm_samples > 256 ? 256 : (int)(due - sound.pcm_samples);
@@ -208,6 +216,7 @@ static void pcm_catch_up(uint64_t time)
 			append(&sound.pcm_buffer, first[index], second[index]);
 		sound.pcm_samples += (uint64_t)count;
 	}
+	S32_PROFILE_LEAVE();
 }
 
 static uint8_t pcm_read(int offset)
@@ -438,12 +447,16 @@ void sound_chips_end_frame(uint64_t time)
 	pcm_catch_up(time);
 	if (pcm_playback)
 	{
+		S32_PROFILE_ENTER(S32_PROFILE_EFFECTS);
 		mix_pcm_playback(time);
+		S32_PROFILE_LEAVE();
 		return;
 	}
 	hash = take(&sound.fm_buffer, (time + FM_PERIOD - 1) / FM_PERIOD, hash, 0);
 	sound.frame_hash = take(&sound.pcm_buffer, (time + PCM_PERIOD - 1) / PCM_PERIOD, hash, 1);
+	S32_PROFILE_ENTER(S32_PROFILE_EFFECTS);
 	mix();
+	S32_PROFILE_LEAVE();
 }
 
 uint64_t sound_chips_frame_hash(void)

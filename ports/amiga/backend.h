@@ -47,4 +47,14 @@ uint32_t amiga_audio_drained(void);
 unsigned amiga_audio_last_peak8(void);
 void amiga_audio_close(void);
 
+#ifdef ORUNNERS_PROFILE
+/* the profiling build (profile.c) */
+uint32_t amiga_profile_audio_start(void);
+void amiga_profile_audio_end(uint32_t start);
+void amiga_profile_start(void);
+void amiga_profile_tick(bool drawn, bool presented, bool doubled, bool half, unsigned scene);
+void amiga_profile_report(const char *const *scene_names, const char *display);
+const char *amiga_display_describe(void);
+#endif
+
 #endif

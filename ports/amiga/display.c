@@ -512,3 +512,23 @@ void amiga_display_close(void)
 	if (GfxBase)
 		CloseLibrary((struct Library *)GfxBase);
 }
+
+#ifdef ORUNNERS_PROFILE
+/* The display the profile ran on, for its log: called while the screen is still open */
+const char *amiga_display_describe(void)
+{
+	static char text[200];
+	if (!screen)
+		return "no screen";
+	if (use_rtg)
+		snprintf(text, sizeof text, "RTG through %s: a %dx%d 16-bit screen, the game's %dx%d picture centred in it, %s",
+			P96Base ? "Picasso96 (p96WritePixelArray)" : "CyberGraphX", screen->Width, screen->Height, WIDTH,
+			S32_VIDEO_HEIGHT, P96Base ? "copied by the driver" : rtg_pixels ? "copied by the CPU into the locked bitmap" :
+			"WritePixelArray from 32-bit pixels");
+	else
+		snprintf(text, sizeof text, "AGA PAL: a %dx%d 8-bitplane screen, the game's %dx%d picture, Kalms chunky-to-planar, %s",
+			screen->Width, screen->Height, WIDTH, S32_VIDEO_HEIGHT,
+			screen_buffers[0] ? "double-buffered (ChangeScreenBuffer)" : "single buffer (blitter copy)");
+	return text;
+}
+#endif

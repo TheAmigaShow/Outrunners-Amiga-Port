@@ -31,6 +31,7 @@
 #include "s32/workers.h"
 
 #include "s32/machine.h"
+#include "s32/profile.h"
 
 #include <stdbool.h>
 #include <stdlib.h>
@@ -1999,6 +2000,8 @@ void s32_video_sprites(bool erase, bool draw)
 	if (erase)
 		deferred[video.shown_sprites].pending = false;    /* (its pixels would go now) */
 	if (erase)
+	{
+		S32_PROFILE_ENTER(S32_PROFILE_SPRITE_ERASE);
 		for (int screen = 0; screen < S32_SCREENS; screen++)
 		{
 			const int bank = video.shown_sprites;
@@ -2010,8 +2013,11 @@ void s32_video_sprites(bool erase, bool draw)
 				video.marks_pending[screen][bank] |= video.extra_used;
 			}
 		}
+		S32_PROFILE_LEAVE();
+	}
 	if (draw)
 	{
+		S32_PROFILE_ENTER(S32_PROFILE_SPRITE_DRAW);
 		video.shown_sprites ^= 1;
 		const int bank = video.shown_sprites ^ 1;
 		draw_deferred(bank);    /* (an earlier list in the same buffer goes first) */
@@ -2025,6 +2031,7 @@ void s32_video_sprites(bool erase, bool draw)
 		}
 		else
 			draw_sprites(0);
+		S32_PROFILE_LEAVE();
 	}
 }
 
@@ -3000,7 +3007,12 @@ void s32_video_draw_frame(void)
 	const bool board_wide = bit(video_register(0x00), 15);
 	const int width = board_wide ? 416 : 320 + 2 * video.wide_side;
 
-	draw_deferred(video.shown_sprites);
+	{
+		S32_PROFILE_ENTER(S32_PROFILE_SPRITE_DRAW);
+		draw_deferred(video.shown_sprites);
+		S32_PROFILE_LEAVE();
+	}
+	S32_PROFILE_ENTER(S32_PROFILE_MIXER);
 	frame_double = requested_double && width == 320 && video.screens_shown == 1;
 	video.side = board_wide ? 0 : video.wide_side;
 	video.visible.left = 0;
@@ -3035,19 +3047,24 @@ void s32_video_draw_frame(void)
 		if (first)
 		{
 			drawn = enabled_layers(wanted);
+			S32_PROFILE_ENTER(S32_PROFILE_TILES);
 			if (bit((uint32_t)drawn, LAYER_TEXT)) draw_text();
 			if (bit((uint32_t)drawn, LAYER_BITMAP)) draw_bitmap();
+			S32_PROFILE_LEAVE();
 		}
 		mixing *setup = prepare_mix(screen, drawn);
 		if (first)
 		{
 			if (draw_direct(setup, drawn))
 				continue;
+			S32_PROFILE_ENTER(S32_PROFILE_TILES);
 			draw_tile_layers(drawn);
 			draw_backdrop();
+			S32_PROFILE_LEAVE();
 		}
 		s32_workers_rows(mix_rows, setup, video.visible.top, video.visible.bottom);
 	}
+	S32_PROFILE_LEAVE();
 }
 
 void s32_video_show_screens(int screens)

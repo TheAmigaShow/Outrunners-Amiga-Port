@@ -3,6 +3,7 @@
 #include "opening_trace.h"
 #include "ima.h"
 #include "sound/chips.h"
+#include "s32/profile.h"
 
 #include <dos/dosextens.h>
 #include <dos/dostags.h>
@@ -188,6 +189,9 @@ static void update_makeup_gain(const int16_t *samples, bool allow_rise)
 static bool fill_audio(void)
 {
 	static unsigned applied;
+#ifdef ORUNNERS_PROFILE
+	const uint32_t profile_start = amiga_profile_audio_start();
+#endif
 	const bool trace = opening_active;
 	const unsigned start = trace ? opening_clock() : 0;
 	if (applied != generation)
@@ -256,6 +260,9 @@ static bool fill_audio(void)
 		Signal(parent, 1UL << notify_bit);
 	const unsigned drains = (phase || trace) ? amiga_audio_drained() : 0;
 	const unsigned mixed = trace ? opening_clock() : 0;
+#ifdef ORUNNERS_PROFILE
+	amiga_profile_audio_end(profile_start);
+#endif
 	const bool ok = amiga_audio_queue(output, AUDIO_FRAMES, AUDIO_FRAMES - available_fx, available_fx - take);
 	if (ok && trace)
 		opening_block(first, ready, take, AUDIO_FRAMES, amiga_audio_drained() != drains, music_selected, start, mixed);
@@ -366,7 +373,9 @@ bool amiga_music_effects(const int32_t *mix, size_t count)
 	{
 		producer_waiting = true;
 		Permit();
+		S32_PROFILE_ENTER(S32_PROFILE_WAIT);
 		Wait(1UL << notify_bit);
+		S32_PROFILE_LEAVE();
 		Forbid();
 	}
 	producer_waiting = false;

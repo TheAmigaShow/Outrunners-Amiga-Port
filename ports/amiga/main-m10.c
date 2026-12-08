@@ -7,6 +7,7 @@
 #include "ram.h"
 #include "s32/machine.h"
 #include "s32/program.h"
+#include "s32/profile.h"
 #include "s32/script.h"
 #include "s32/video.h"
 #include "sound/chips.h"
@@ -40,6 +41,7 @@ static unsigned bench_presented;
 static uint32_t bench_drained;
 
 enum audio_scene { OTHER, CAR_SELECT, START_GRID, DRIVING, ROUTE_MAP, AUDIO_SCENES };
+static const char *const scene_names[] = {"other", "car_select", "start_grid", "driving", "route_map"};
 static struct amiga_audio_stats audio_rows[AUDIO_SCENES];
 static bool audio_stats, menu30, auto_gain, trace_chime, trace_opening;
 static uint32_t clock_hz, clock_remainder, block_ticks;
@@ -65,6 +67,19 @@ static bool sync_menu(void)
 	return menu30 && streaming > 0 && !fixed_menu && !benchmark_script && menu_frame;
 }
 static uint32_t menu_draws, menu_skips;
+#ifdef ORUNNERS_PROFILE
+static bool profile_half;
+static const char *profile_display;
+static void (*sound_program_time)(uint64_t);
+
+/* The sound program runs as the board's time moves on: its time, less the chips' samples it asks for */
+static void profiled_sound_time(uint64_t until)
+{
+	S32_PROFILE_ENTER(S32_PROFILE_SOUND_PROGRAM);
+	sound_program_time(until);
+	S32_PROFILE_LEAVE();
+}
+#endif
 
 static enum audio_scene current_audio_scene(void)
 {
@@ -183,7 +198,7 @@ static void opening_sprites(bool erase, bool draw)
 
 static void print_audio_stats(void)
 {
-	static const char *const names[] = {"other", "car_select", "start_grid", "driving", "route_map"};
+	const char *const *names = scene_names;
 	printf("Audio source: %s\n", streaming ? "streamed music and live effects" : "live mix");
 	printf("Car select: %s, %lu frames drawn, %lu skipped\n",
 		menu30 ? "up to half-rate" : "normal", (unsigned long)menu_draws, (unsigned long)menu_skips);
@@ -325,7 +340,9 @@ static void pace(uint64_t now)
 		timer_io->tr_node.io_Command = TR_ADDREQUEST;
 		timer_io->tr_time.tv_secs = 0;
 		timer_io->tr_time.tv_micro = (deadline - now) * 1000000 / clock_hz;
+		S32_PROFILE_ENTER(S32_PROFILE_WAIT);
 		DoIO((struct IORequest *)timer_io);
+		S32_PROFILE_LEAVE();
 	}
 	else if (catch_up && late > 4 * period)
 		deadline = now - 4 * period;
@@ -449,6 +466,8 @@ static void frame_done(void)
 	if (audio_stats)
 		amiga_audio_stats_row = &audio_rows[current_audio_scene()];
 	bool queued;
+	{
+	S32_PROFILE_ENTER(S32_PROFILE_EFFECTS);
 	if (streaming)
 	{
 		const int32_t *mix = sound_chips_wide_mix(&count);
@@ -458,6 +477,8 @@ static void frame_done(void)
 	{
 		const int16_t *mix = sound_chips_frame_mix(&count);
 		queued = amiga_audio_queue(mix, count, 0, 0);
+	}
+	S32_PROFILE_LEAVE();
 	}
 	if (benchmark_script) cost.audio += opening_clock() - sound_start;
 	if (!queued)
@@ -470,8 +491,10 @@ static void frame_done(void)
 	if (!frame_skipped)
 	{
 		const unsigned start = profile || benchmark_script ? opening_clock() : 0;
+		S32_PROFILE_ENTER(S32_PROFILE_PRESENT);
 		const uint32_t *frame = s32_video_frame(0, &width);
 		presented = width == 320 && amiga_display_frame(frame);
+		S32_PROFILE_LEAVE();
 		if (benchmark_script) cost.present += opening_clock() - start;
 		if (profile) opening_work_done(OPEN_PRESENT, start);
 	}
@@ -479,6 +502,9 @@ static void frame_done(void)
 	{
 		const uint64_t work_end = ticks();
 		pace(work_end);
+#ifdef ORUNNERS_PROFILE
+		amiga_profile_tick(!frame_skipped, presented, amiga_video_frame_double(), profile_half, current_audio_scene());
+#endif
 		if (audio_stats)
 		{
 			++play_ticks;
@@ -577,6 +603,9 @@ static int run_game(int argc, char **argv)
 		else if (!strcmp(option, "FX512")) recovery_frames = FX_RECOVERY_SHORT;
 		else if (!strcmp(option, "FIXEDMENU")) fixed_menu = menu30 = true;
 		else if (!strcmp(option, "MENU30")) menu30 = true;
+#ifdef ORUNNERS_PROFILE
+		else if (!strcmp(option, "DOUBLE")) amiga_video_request_double(true);
+#endif
 		else if (!strcmp(option, "LIVE")) live = true;
 		else if (!strcmp(option, "PCM22")) require_pcm22 = true;
 		else if (!strcmp(option, "PCM16")) use_pcm16 = true;
@@ -721,6 +750,11 @@ static int run_game(int argc, char **argv)
 			sound_chips_attach_pcm_playback();
 		if (streaming) sound_chips_mono_effects();
 		sound_cpu_attach();
+#ifdef ORUNNERS_PROFILE
+		sound_program_time = s32_board.time_passes;
+		s32_board.time_passes = profiled_sound_time;
+		profile_half = half;
+#endif
 		sound_chips_join_sides(true);
 		startup_message("Initialising the game");
 		program_reset();
@@ -729,7 +763,13 @@ static int run_game(int argc, char **argv)
 		amiga_loading_close();
 		loading_window = false;
 		play_start = deadline = ticks();
+#ifdef ORUNNERS_PROFILE
+		amiga_profile_start();
+#endif
 		program_run();
+#ifdef ORUNNERS_PROFILE
+		profile_display = amiga_display_describe();
+#endif
 		if (audio_stats) play_end = ticks();
 		amiga_audio_stats_row = NULL;
 		if (audio_failed)
@@ -765,6 +805,9 @@ cleanup:
 	close_timer();
 	amiga_display_close();
 	if (audio_stats && clock_hz) print_audio_stats();
+#ifdef ORUNNERS_PROFILE
+	if (profile_display) amiga_profile_report(scene_names, profile_display);
+#endif
 	if (trace_chime) chime_trace_report();
 	if (trace_opening) opening_report();
 	free(bank);
