@@ -33,6 +33,16 @@ int assets_read_tilesets(const char *folder);
 int assets_read_sprites(const char *folder, void (*progress)(const char *));
 int assets_read_samples(const char *folder);
 
+/* The widths of the values of the programs' data as extract_assets.py's typed files give them, for the
+   pieces of a folder the game's first run wrote, which are bytes only (extract_widths.c, which
+   tools/extract_widths.py writes): runs of values of one width, each its distance from the end of the run
+   before and its length times 2, plus 1 for 32-bit values (else 16-bit), as numbers of 7 bits a byte, the
+   low first. Only a big-endian host needs them (assets.c): the others' are empty */
+extern const uint8_t extract_program_widths[];
+extern const size_t extract_program_widths_size;
+extern const uint8_t extract_sound_widths[];
+extern const size_t extract_sound_widths_size;
+
 /* The driver's bytes of a sound program's sequence in a MIDI file (assets_midi.c, the way back of
    tools/formats/sound_music.py): into out (room bytes), its length, and the file's effect flags (-1 without
    them); false when it is no such file or its bytes do not fit */

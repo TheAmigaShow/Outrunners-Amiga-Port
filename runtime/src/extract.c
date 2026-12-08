@@ -22,7 +22,7 @@
  *    The PNGs hold their pixels in zlib's stored blocks, without compression. data/layout.json is written
  *    last: a folder without it is not whole.
  */
-#include "game/extract.h"
+#include "extract_internal.h"
 
 #include "game/data.h"
 
@@ -148,66 +148,101 @@ static int put_chunk(FILE *file, const char *type, const uint8_t *body, size_t s
 	return fwrite(head, 1, 8, file) == 8 && (size == 0 || fwrite(body, 1, size, file) == size) && fwrite(tail, 1, 4, file) == 4;
 }
 
+/* The zlib stream of a PNG's IDAT chunk, written as it is made: its stored blocks, the Adler-32 of the
+   rows and the chunk's CRC (a buffer at a time) */
+typedef struct
+{
+	FILE *file;
+	uint32_t crc, adler_low, adler_high;
+	size_t block_left, left;    /* (bytes of the rows left in this stored block, and in all) */
+	size_t used;
+	int written;
+	uint8_t buffer[0x8000];
+} idat_writer;
+
+static void idat_flush(idat_writer *idat)
+{
+	if (idat->used && idat->written)
+	{
+		idat->crc = crc32_update(idat->crc, idat->buffer, idat->used);
+		idat->written = fwrite(idat->buffer, 1, idat->used, idat->file) == idat->used;
+	}
+	idat->used = 0;
+}
+
+static void idat_put(idat_writer *idat, const uint8_t *bytes, size_t size)
+{
+	while (size)
+	{
+		size_t count = sizeof(idat->buffer) - idat->used;
+
+		if (count > size)
+			count = size;
+		memcpy(idat->buffer + idat->used, bytes, count);
+		idat->used += count;
+		bytes += count;
+		size -= count;
+		if (idat->used == sizeof(idat->buffer))
+			idat_flush(idat);
+	}
+}
+
+/* Bytes of the rows (each row after its filter byte): into stored blocks, each opened with its last-block
+   bit, the kind 00, its length and its complement */
+static void idat_rows(idat_writer *idat, const uint8_t *bytes, size_t size)
+{
+	for (size_t at = 0; at < size; at++)
+	{
+		idat->adler_low += bytes[at];
+		if (idat->adler_low >= 65521u)
+			idat->adler_low -= 65521u;
+		idat->adler_high += idat->adler_low;
+		if (idat->adler_high >= 65521u)
+			idat->adler_high -= 65521u;
+	}
+	while (size)
+	{
+		size_t count;
+
+		if (idat->block_left == 0)
+		{
+			const size_t length = idat->left < STORED_MOST ? idat->left : STORED_MOST;
+			const uint8_t head[5] = { idat->left == length ? 1 : 0, (uint8_t)length, (uint8_t)(length >> 8),
+				(uint8_t)~length, (uint8_t)(~length >> 8) };
+
+			idat_put(idat, head, 5);
+			idat->block_left = length;
+		}
+		count = size < idat->block_left ? size : idat->block_left;
+		idat_put(idat, bytes, count);
+		idat->block_left -= count;
+		idat->left -= count;
+		bytes += count;
+		size -= count;
+	}
+}
+
 /* A PNG of palette indexes, 'bits' a pixel (4: two a byte, the left one in the high nibble), with a grey for
    each index: 'height' rows of 'stride' bytes, as 'pixels' has them, in a zlib stream of stored blocks */
 static int write_png(const char *folder, const char *relative, uint32_t width, uint32_t height, int bits,
 	const uint8_t *pixels, size_t stride)
 {
 	static const uint8_t signature[8] = { 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A };
+	static const uint8_t zlib_head[2] = { 0x78, 0x01 }, no_filter = 0;
 	const size_t raw_size = (stride + 1) * height;
 	const size_t blocks = (raw_size + STORED_MOST - 1) / STORED_MOST;
 	const int colours = 1 << bits;
-	uint8_t header[13], palette[256 * 3];
-	uint8_t *raw = malloc(raw_size);
-	uint8_t *stream = malloc(2 + blocks * 5 + raw_size + 4);
-	uint32_t adler_low = 1, adler_high = 0;
-	size_t at = 0;
+	uint8_t header[13], palette[256 * 3], head[8], tail[4];
+	idat_writer *idat = malloc(sizeof(*idat));
 	char path[PATH_SIZE];
 	FILE *file;
 	int written;
 
-	if (!raw || !stream)
+	if (!idat)
 	{
-		free(raw);
-		free(stream);
 		snprintf(problem, sizeof(problem), "no memory for %s", relative);
 		return 0;
 	}
-	/* the rows, each after its filter byte (0: none), and their Adler-32 */
-	for (uint32_t row = 0; row < height; row++)
-	{
-		raw[row * (stride + 1)] = 0;
-		memcpy(&raw[row * (stride + 1) + 1], &pixels[row * stride], stride);
-	}
-	for (size_t index = 0; index < raw_size; index++)
-	{
-		adler_low += raw[index];
-		if (adler_low >= 65521u)
-			adler_low -= 65521u;
-		adler_high += adler_low;
-		if (adler_high >= 65521u)
-			adler_high -= 65521u;
-	}
-	/* the zlib stream: its header, the rows in stored blocks (the last block's bit, the kind 00, then the
-	   length and its complement), the Adler-32 */
-	stream[at++] = 0x78;
-	stream[at++] = 0x01;
-	for (size_t done = 0; done < raw_size;)
-	{
-		const size_t count = raw_size - done < STORED_MOST ? raw_size - done : STORED_MOST;
-
-		stream[at++] = done + count == raw_size ? 1 : 0;
-		stream[at++] = (uint8_t)count;
-		stream[at++] = (uint8_t)(count >> 8);
-		stream[at++] = (uint8_t)~count;
-		stream[at++] = (uint8_t)(~count >> 8);
-		memcpy(&stream[at], &raw[done], count);
-		at += count;
-		done += count;
-	}
-	free(raw);
-	big32(stream + at, adler_high << 16 | adler_low);
-	at += 4;
 	big32(header, width);
 	big32(header + 4, height);
 	header[8] = (uint8_t)bits;
@@ -217,13 +252,35 @@ static int write_png(const char *folder, const char *relative, uint32_t width, u
 		memset(&palette[colour * 3], colour * 255 / (colours - 1), 3);
 	if (!(file = create(folder, relative, path)))
 	{
-		free(stream);
+		free(idat);
 		return 0;
 	}
 	written = fwrite(signature, 1, 8, file) == 8 && put_chunk(file, "IHDR", header, 13)
-		&& put_chunk(file, "PLTE", palette, (size_t)colours * 3) && put_chunk(file, "IDAT", stream, at)
-		&& put_chunk(file, "IEND", NULL, 0);
-	free(stream);
+		&& put_chunk(file, "PLTE", palette, (size_t)colours * 3);
+	/* the IDAT chunk: the zlib stream's header, the rows in stored blocks, the Adler-32 */
+	big32(head, (uint32_t)(2 + blocks * 5 + raw_size + 4));
+	memcpy(head + 4, "IDAT", 4);
+	written = written && fwrite(head, 1, 8, file) == 8;
+	idat->file = file;
+	idat->crc = crc32_update(0u, head + 4, 4);
+	idat->adler_low = 1;
+	idat->adler_high = 0;
+	idat->block_left = 0;
+	idat->left = raw_size;
+	idat->used = 0;
+	idat->written = written;
+	idat_put(idat, zlib_head, 2);
+	for (uint32_t row = 0; row < height; row++)
+	{
+		idat_rows(idat, &no_filter, 1);
+		idat_rows(idat, &pixels[row * stride], stride);
+	}
+	big32(tail, idat->adler_high << 16 | idat->adler_low);
+	idat_put(idat, tail, 4);
+	idat_flush(idat);
+	big32(tail, idat->crc);
+	written = idat->written && fwrite(tail, 1, 4, file) == 4 && put_chunk(file, "IEND", NULL, 0);
+	free(idat);
 	return finish(file, path, written);
 }
 
@@ -266,7 +323,7 @@ static int is_fill(const uint8_t *bytes, uint32_t size)
 /* A region's pieces into 'subfolder' (data, sound/data): pieces.txt, their bytes in hex, a section each (or
    a fill in the layout, where the bytes are all one); names.txt, empty (no piece is typed, so none names an
    address); and layout.json, the list of the pieces */
-static int write_region(const char *folder, const char *subfolder, const uint8_t *region, uint32_t region_size,
+int extract_region(const char *folder, const char *subfolder, const uint8_t *region, uint32_t region_size,
 	const extract_piece *pieces, size_t count)
 {
 	char relative[256], path[PATH_SIZE];
@@ -330,7 +387,7 @@ static int write_region(const char *folder, const char *subfolder, const uint8_t
    A tile is 16 rows of 8 bytes, two pens a byte with the high nibble first, the byte pairs of each half of a
    row swapped (as the video reads them, runtime/src/video.c): a PNG of 4 bits a pixel takes the bytes back
    in order */
-static int write_tilesets(const char *folder)
+int extract_tilesets(const char *folder, const uint8_t *tiles)
 {
 	static const uint8_t byte_of_pair[8] = { 0, 2, 1, 3, 4, 6, 5, 7 };
 	const uint32_t stride = TILESET_ROW * 8u, height = TILESET_TILES / TILESET_ROW * 16u;
@@ -358,7 +415,7 @@ static int write_tilesets(const char *folder)
 		for (uint32_t row = 0; row < height; row++)
 			for (uint32_t column = 0; column < TILESET_ROW; column++)
 			{
-				const uint8_t *tile = &game_tiles[(size_t)(first + row / 16u * TILESET_ROW + column) * 128u + row % 16u * 8u];
+				const uint8_t *tile = &tiles[(size_t)(first + row / 16u * TILESET_ROW + column) * 128u + row % 16u * 8u];
 
 				for (int pair = 0; pair < 8; pair++)
 					pixels[(size_t)row * stride + column * 8u + (uint32_t)pair] = tile[byte_of_pair[pair]];
@@ -381,8 +438,9 @@ static int write_tilesets(const char *folder)
 
 /* The sprite chips' words, a sheet a bank: rows of 32 words, a piece each stretch of rows that are not all
    ones, the pieces one under the other in the PNG; each word's 8 pens of 4 bits are its bytes as the chips'
-   image has them (big endian, the first pen in the top bits). sheets.txt lists the sheets */
-static int write_sprites(const char *folder)
+   image has them (big endian, the first pen in the top bits). sheets.txt lists the sheets. 'sprites' holds
+   the banks from 'first_bank' on, 'bank_count' of them: sheets.txt is begun at bank 0, else added to */
+int extract_sprites(const char *folder, const uint8_t *sprites, uint32_t first_bank, uint32_t bank_count)
 {
 	const uint32_t stride = SPRITE_ROW_WORDS * 4u, rows = SPRITE_BANK_WORDS / SPRITE_ROW_WORDS;
 	uint8_t *pixels = malloc((size_t)stride * rows);
@@ -395,16 +453,18 @@ static int write_sprites(const char *folder)
 		snprintf(problem, sizeof(problem), "no memory for the sprites");
 		return 0;
 	}
-	if (!(list = create(folder, "sprites/sheets.txt", path)))
+	snprintf(path, sizeof(path), "%s/sprites/sheets.txt", folder);
+	if (!(list = fopen(path, first_bank ? "ab" : "wb")))
 	{
+		snprintf(problem, sizeof(problem), "%s cannot be written", path);
 		free(pixels);
 		return 0;
 	}
-	written = fputs("# The sprite sheets, a bank of the sprite chips each: NAME.png and NAME.json beside this file (the "
+	written = first_bank || fputs("# The sprite sheets, a bank of the sprite chips each: NAME.png and NAME.json beside this file (the "
 		"game's first run took them out of the ROM set)\n", list) >= 0;
-	for (uint32_t bank = 0; bank < SPRITE_BANKS && written; bank++)
+	for (uint32_t bank = first_bank; bank < first_bank + bank_count && bank < SPRITE_BANKS && written; bank++)
 	{
-		const uint8_t *chips = &game_sprites[(size_t)bank * SPRITE_BANK_WORDS * 4u];
+		const uint8_t *chips = &sprites[(size_t)(bank - first_bank) * SPRITE_BANK_WORDS * 4u];
 		char name[32], relative[96];
 		uint32_t height = 0, row = 0;
 		FILE *json;
@@ -520,9 +580,8 @@ static int write_wav(const char *folder, const char *relative, const uint8_t *by
 /* The MultiPCM's 4 MB: its samples past the headers, a WAV each stretch that the chips' empty bytes (FF)
    do not break for PCM_GAP_MOST bytes or more, listed in samples.txt (OFFSET LENGTH NAME); and headers.txt,
    its 512 headers by their fields, each with the place it starts at (assets_media.c header_line) */
-static int write_samples(const char *folder)
+int extract_samples(const char *folder, const uint8_t *pcm)
 {
-	const uint8_t *pcm = game_pcm;
 	uint32_t place = PCM_HEADERS * PCM_HEADER;
 	char path[PATH_SIZE];
 	FILE *list;
@@ -607,14 +666,16 @@ uint32_t game_assets_version(void)
 	return hash;
 }
 
-const char *game_assets_extract(const char *source, const char *folder)
+const char *extract_problem(void)
+{
+	return problem;
+}
+
+void extract_begin(const char *folder)
 {
 	static const char *const folders[] = { "tilesets", "sprites", "sound/samples", "sound/data", "data" };
-	const char *wrong = game_rom_set_load(source);
 	char path[PATH_SIZE];
 
-	if (wrong)
-		return wrong;
 	problem[0] = 0;
 	for (size_t index = 0; index < sizeof(folders) / sizeof(folders[0]); index++)
 	{
@@ -624,16 +685,13 @@ const char *game_assets_extract(const char *source, const char *folder)
 	/* (until the folder is whole again, the game does not take it for its assets) */
 	snprintf(path, sizeof(path), "%s/data/layout.json", folder);
 	remove(path);
-	if (!write_tilesets(folder) || !write_sprites(folder) || !write_samples(folder)
-		|| !write_region(folder, "sound/data", game_sound, GAME_SOUND_SIZE, extract_sound_pieces, extract_sound_piece_count)
-		|| !write_region(folder, "data", game_program, GAME_PROGRAM_SIZE, extract_program_pieces, extract_program_piece_count))
-		return problem;
-	{
-		/* (the folder whole: its version, for a later build of the game to tell) */
-		FILE *version = create(folder, GAME_ASSETS_VERSION_FILE, path);
+}
 
-		if (!version || !finish(version, path, fprintf(version, "%08X\n", (unsigned)game_assets_version()) > 0))
-			return problem;
-	}
-	return NULL;
+int extract_finish(const char *folder)
+{
+	/* (the folder whole: its version, for a later build of the game to tell) */
+	char path[PATH_SIZE];
+	FILE *version = create(folder, GAME_ASSETS_VERSION_FILE, path);
+
+	return version && finish(version, path, fprintf(version, "%08X\n", (unsigned)game_assets_version()) > 0);
 }

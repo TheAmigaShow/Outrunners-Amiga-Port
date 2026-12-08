@@ -102,6 +102,7 @@ int assets_dump(const char *path);
 /* Where the loader lays out the program's data's values wider than a byte (each one's address and width), as
    text: what tools/width_census.py checks the original's reads against */
 int assets_dump_units(const char *path);
+int assets_dump_sound_units(const char *path);    /* (the same for the sound program's data) */
 
 #ifdef __cplusplus
 }

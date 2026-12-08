@@ -638,6 +638,8 @@ static int run_game(int argc, char **argv)
 		return startup_error("Too little stack for loading. In this Shell run Stack 65536, then start OutRunners again. For Workbench, set the icon Stack to 65536.");
 	if (log_loading)
 		printf("OutRunners assets: %s\n", path);
+	error = amiga_first_run(path, startup_message);
+	if (error) return startup_error(error);
 	error = assets_load_with_progress(path, startup_message);
 	if (error) return startup_error(error);
 

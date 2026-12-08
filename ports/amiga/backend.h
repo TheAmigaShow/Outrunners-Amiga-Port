@@ -9,6 +9,8 @@ bool amiga_loading_open(void);
 void amiga_loading_line(const char *text);
 void amiga_loading_wait_return(void);
 void amiga_loading_close(void);
+/* The assets out of PROGDIR:orunners.zip into 'assets' when it holds no game yet: NULL, or what failed */
+const char *amiga_first_run(const char *assets, void (*progress)(const char *));
 
 enum amiga_display_mode { AMIGA_AGA, AMIGA_RTG, AMIGA_P96 };
 const char *amiga_display_open(enum amiga_display_mode requested);

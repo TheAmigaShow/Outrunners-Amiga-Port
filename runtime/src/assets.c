@@ -353,6 +353,65 @@ static void host_order(piece *into)
 #endif
 }
 
+#if S32_HOST_BIG_ENDIAN
+/* The next number of a run list (extract_widths.c): 7 bits a byte, the low ones first, the top bit set on
+   every byte but the last */
+static uint32_t next_number(const uint8_t *runs, size_t size, size_t *at)
+{
+	uint32_t value = 0;
+
+	for (int shift = 0; *at < size && shift < 32; shift += 7)
+	{
+		const uint8_t byte = runs[(*at)++];
+
+		value |= (uint32_t)(byte & 0x7f) << shift;
+		if (!(byte & 0x80))
+			break;
+	}
+	return value;
+}
+
+/* The pieces of a folder the game's first run wrote (extract.c), which are bytes only, given the widths of
+   their values as extract_assets.py's typed files give them ('runs': extract_widths.c), and put in the host's
+   order. A region where any piece has widths of its own (extract_assets.py's) is left as it is. Returns 0
+   without the memory for them */
+static int widen_region(data_region *region, const uint8_t *runs, size_t size)
+{
+	uint32_t address = 0;
+	size_t at = 0, index = 0;
+
+	for (size_t each = 0; each < region->count; each++)
+		if (region->pieces[each].units)
+			return 1;
+	while (at < size)
+	{
+		const uint32_t gap = next_number(runs, size, &at), packed = next_number(runs, size, &at);
+		const int width = packed & 1 ? 4 : 2;
+
+		address += gap;
+		for (uint32_t count = packed >> 1; count; count--, address += (uint32_t)width)
+		{
+			piece *holder;
+
+			while (index < region->count && region->pieces[index].address + region->pieces[index].size <= address)
+				index++;
+			if (index == region->count)
+				return 1;
+			holder = &region->pieces[index];
+			if (address < holder->address || address + (uint32_t)width > holder->address + holder->size)
+				continue;    /* (a fill, which holds no values) */
+			if (!holder->units && !(holder->units = calloc((size_t)holder->size + 1u, 1)))
+				return 0;
+			for (int place = 0; place < width; place++)
+				holder->units[address - holder->address + (uint32_t)place] = UNIT(width, place);
+		}
+	}
+	for (size_t each = 0; each < region->count; each++)
+		host_order(&region->pieces[each]);
+	return 1;
+}
+#endif
+
 static int hex_values(writer *into, const char *body, int bytes, int keyword)
 {
 	char token[64];
@@ -1167,6 +1226,11 @@ const char *assets_load_with_progress(const char *folder, void (*progress)(const
 	}
 	forget_files();
 	if (!ok) return assets_problem;
+#if S32_HOST_BIG_ENDIAN
+	if (!widen_region(&program, extract_program_widths, extract_program_widths_size)
+		|| !widen_region(&sound, extract_sound_widths, extract_sound_widths_size))
+		return "no memory for the game's data";
+#endif
 	if (progress) progress("Loading tiles");
 	if (!assets_read_tilesets(folder)) return assets_problem;
 	if (progress) progress("Loading sprite sheets");
@@ -1203,17 +1267,18 @@ size_t assets_data_bytes(void)
 	return program.bytes + sound.bytes;
 }
 
-int assets_dump_units(const char *path)
+static int dump_units(const data_region *region, const char *path)
 {
 	FILE *output = fopen(path, "w");
 	int written = output != NULL;
 
 	if (written)
-		fprintf(output, "# ADDRESS WIDTH: the values of the program's data wider than a byte, as the loader lays them\n"
-			"# out (ORUNNERS_DUMP_UNITS); every other byte is a byte of its own\n");
-	for (size_t index = 0; index < program.count && written; index++)
+		fprintf(output, "# ADDRESS WIDTH: the values of the %s's data wider than a byte, as the loader lays them\n"
+			"# out (%s); every other byte is a byte of its own\n", region == &program ? "program" : "sound program",
+			region == &program ? "ORUNNERS_DUMP_UNITS" : "ORUNNERS_DUMP_SOUND_UNITS");
+	for (size_t index = 0; index < region->count && written; index++)
 	{
-		const piece *each = &program.pieces[index];
+		const piece *each = &region->pieces[index];
 
 		for (uint32_t at = 0; each->units && at < each->size && written; at++)
 			if (UNIT_WIDTH(each->units[at]) > 1 && UNIT_PLACE(each->units[at]) == 0)
@@ -1222,6 +1287,16 @@ int assets_dump_units(const char *path)
 	if (output && fclose(output) != 0)
 		written = 0;
 	return written;
+}
+
+int assets_dump_units(const char *path)
+{
+	return dump_units(&program, path);
+}
+
+int assets_dump_sound_units(const char *path)
+{
+	return dump_units(&sound, path);
 }
 
 int assets_dump(const char *path)

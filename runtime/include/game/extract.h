@@ -46,6 +46,10 @@ extern const size_t extract_sound_piece_count;
    extract_assets.py writes do. NULL, or what failed, in words for the player */
 const char *game_assets_extract(const char *source, const char *folder);
 
+/* The same from the set's .zip ('source'), read a file at a time when a region needs it: what a machine of
+   little memory can do (extract_zip.c, the Amiga's first run). 'progress' (or NULL) hears of each region */
+const char *game_assets_extract_zip(const char *source, const char *folder, void (*progress)(const char *));
+
 /* The version of the assets this build of the game reads (a hash of extract_layout.c's pieces): the first
    run writes it into the folder, in version.txt, and a folder of another one (an update of the game since)
    is taken out of the ROM set again */

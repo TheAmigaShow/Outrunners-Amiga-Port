@@ -162,12 +162,13 @@ if(IS_DIRECTORY ${ORUNNERS_ROM})
 elseif(EXISTS ${ORUNNERS_ROM})
 	set(ORUNNERS_ROM_FILES ${ORUNNERS_ROM})
 endif()
-add_library(orunners_data STATIC runtime/src/game_data.c runtime/src/rom_set.c runtime/src/inflate.c)
+add_library(orunners_data STATIC runtime/src/game_data.c runtime/src/rom_set.c runtime/src/rom_files.c runtime/src/inflate.c)
 target_include_directories(orunners_data PUBLIC runtime/include)
 # The game's first run, in the window ports: the assets out of the player's ROM set, in C (extract.c), into
 # files that load as extract_assets.py's do; the pieces of the programs' data as extract_layout.c lists them,
 # in positions and names only (tools/extract_layout.py writes it from the layouts extract_assets.py writes)
-add_library(orunners_extract STATIC runtime/src/extract.c runtime/src/extract_layout.c)
+add_library(orunners_extract STATIC runtime/src/extract.c runtime/src/extract_set.c runtime/src/extract_zip.c
+	runtime/src/extract_layout.c)
 target_link_libraries(orunners_extract PUBLIC orunners_data)
 if(ORUNNERS_ROM_FILES AND Python3_FOUND)
 	set(ORUNNERS_ASSETS_STAMP ${CMAKE_SOURCE_DIR}/assets/.extracted)
@@ -206,7 +207,7 @@ endif()
 
 if(ORUNNERS_DECOMPILED AND ORUNNERS_SOUND_DECOMPILED)
 	add_library(orunners_game STATIC runtime/src/game.c runtime/src/assets.c runtime/src/assets_media.c
-		runtime/src/assets_midi.c runtime/src/assets_pack.c runtime/src/json.c runtime/src/png.c runtime/src/inflate.c
+		runtime/src/assets_midi.c runtime/src/assets_pack.c runtime/src/extract_widths.c runtime/src/json.c runtime/src/png.c runtime/src/inflate.c
 		${ORUNNERS_DECOMPILED})
 	set_source_files_properties(${ORUNNERS_DECOMPILED} PROPERTIES COMPILE_OPTIONS "${ORUNNERS_BYTE_ORDER_FLAGS}")
 	target_include_directories(orunners_game PUBLIC runtime/include ${ORUNNERS_DECOMPILED_DIR})
@@ -264,7 +265,7 @@ if(ORUNNERS_DECOMPILED AND ORUNNERS_SOUND_DECOMPILED)
 				target_link_options(${helper} PRIVATE -s)
 			endforeach()
 		endif()
-		add_executable(OutRunners ${AMIGA_MAIN} ports/amiga/loading.c ports/amiga/chime_trace.c ports/amiga/opening_trace.c ports/amiga/audio.c ports/amiga/music.c ports/amiga/ima.c ports/amiga/display.c ports/amiga/memory.c ${ORUNNERS_KALMS_OBJECT})
+		add_executable(OutRunners ${AMIGA_MAIN} ports/amiga/loading.c ports/amiga/chime_trace.c ports/amiga/opening_trace.c ports/amiga/audio.c ports/amiga/music.c ports/amiga/ima.c ports/amiga/display.c ports/amiga/memory.c ports/amiga/first_run.c ${ORUNNERS_KALMS_OBJECT})
 		if(ORUNNERS_AMIGA_CPU STREQUAL "68060")
 			set(KALMS_DOUBLE_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/ports/amiga/c2p2x2_8_c5_gen.s)
 			set(KALMS_DOUBLE_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/kalms_double.o)
@@ -274,8 +275,8 @@ if(ORUNNERS_DECOMPILED AND ORUNNERS_SOUND_DECOMPILED)
 			target_sources(OutRunners PRIVATE ports/amiga/video.c ${KALMS_DOUBLE_OBJECT})
 			set_source_files_properties(ports/amiga/video.c PROPERTIES COMPILE_DEFINITIONS ORUNNERS_AMIGA)
 		endif()
-		target_link_libraries(OutRunners PRIVATE orunners_game orunners_sound m)
-		foreach(target IN ITEMS OutRunners orunners_game orunners_sound s32runtime)
+		target_link_libraries(OutRunners PRIVATE orunners_game orunners_sound orunners_extract m)
+		foreach(target IN ITEMS OutRunners orunners_game orunners_sound orunners_extract orunners_data s32runtime)
 			target_compile_options(${target} PRIVATE
 				"$<$<COMPILE_LANGUAGE:C>:-include${CMAKE_CURRENT_SOURCE_DIR}/ports/amiga/game_heap.h>")
 		endforeach()
@@ -293,7 +294,7 @@ if(ORUNNERS_DECOMPILED AND ORUNNERS_SOUND_DECOMPILED)
 	# lists (console/*.c, ORUNNERS_CONSOLE), in OutRunners and a headless build for scripted checks
 	file(GLOB ORUNNERS_CONSOLE_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/console/*.c)
 	add_library(orunners_game_console STATIC runtime/src/game.c runtime/src/assets.c runtime/src/assets_media.c
-		runtime/src/assets_midi.c runtime/src/assets_pack.c runtime/src/json.c runtime/src/png.c runtime/src/inflate.c
+		runtime/src/assets_midi.c runtime/src/assets_pack.c runtime/src/extract_widths.c runtime/src/json.c runtime/src/png.c runtime/src/inflate.c
 		${ORUNNERS_DECOMPILED} ${ORUNNERS_CONSOLE_SOURCES})
 	target_include_directories(orunners_game_console PUBLIC runtime/include ${ORUNNERS_DECOMPILED_DIR} console)
 	target_compile_definitions(orunners_game_console PUBLIC ORUNNERS_CONSOLE ORUNNERS_VERSION="${PROJECT_VERSION}")
