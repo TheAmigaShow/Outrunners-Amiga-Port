@@ -1220,24 +1220,28 @@ static void draw_tile_layers(int drawn)
 		draw_zoomed(0, NULL);
 		if (s32_video_tile_observer != NULL)
 			observe_tilemap(0);
+		VIDEO_PUMP();
 	}
 	if (bit((uint32_t)drawn, LAYER_NBG1))
 	{
 		draw_zoomed(1, NULL);
 		if (s32_video_tile_observer != NULL)
 			observe_tilemap(1);
+		VIDEO_PUMP();
 	}
 	if (bit((uint32_t)drawn, LAYER_NBG2))
 	{
 		draw_scrolled(2);
 		if (s32_video_tile_observer != NULL)
 			observe_tilemap(2);
+		VIDEO_PUMP();
 	}
 	if (bit((uint32_t)drawn, LAYER_NBG3))
 	{
 		draw_scrolled(3);
 		if (s32_video_tile_observer != NULL)
 			observe_tilemap(3);
+		VIDEO_PUMP();
 	}
 	if (defer_sky)
 		draw_background(drawn);
