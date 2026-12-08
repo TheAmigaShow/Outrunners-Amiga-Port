@@ -41,6 +41,15 @@ Shell launch also writes the startup error to its log. Use the 65536-byte
 Shell stack shown above, or set the Workbench tool icon stack to 65536. The first
 game screen opens after the game assets have loaded.
 
+The first launch decodes the 265 sprite sheets from their PNG files, then
+writes the result to `assets/sprites/prepared.bin` (about 16 MiB) and reports
+**Saving prepared sprites**. Later launches read that file in one pass,
+report **Loaded prepared sprites** and skip the sheet decoding. The file
+records the sheet names, every sprite piece and each PNG's size, so the
+sheets are prepared again automatically after the assets are re-extracted.
+Delete the file to force a rebuild. If the assets volume is full or
+write-protected, the game still runs and prepares the sheets on every launch.
+
 The solo Amiga build closes race entries as soon as it registers the local player.
 Car and transmission selection retain their normal input timeouts.
 

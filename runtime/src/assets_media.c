@@ -310,6 +310,122 @@ static int sheet_pieces(const char *folder, const char *name, int sheet, sprite_
 	return 1;
 }
 
+/* ---- the prepared sprites: the blocks' words kept in sprites/prepared.bin, so a later load skips the
+   PNGs. The file: "ORSPRITE", a format number, 0x01020304 as this machine writes it, the key, the block
+   count, then each block's first, count and words, all as this machine keeps them. The key is a hash of the
+   sheets' names, every piece and the size of every sheet's PNG: a re-extraction that changes any of them
+   makes the file stale, and the sheets are prepared again and the file written anew. ---- */
+
+#define PREPARED_MAGIC "ORSPRITE"
+#define PREPARED_FORMAT 1u
+#define PREPARED_ORDER 0x01020304u
+
+static uint64_t prepared_hash(uint64_t hash, const void *data, size_t length)
+{
+	const uint8_t *bytes = data;
+
+	for (size_t index = 0; index < length; index++)
+		hash = (hash ^ bytes[index]) * 0x100000001b3ull;
+	return hash;
+}
+
+static uint64_t prepared_key(const char *folder, char **names, int sheet_count, const sprite_piece *pieces,
+	size_t piece_count)
+{
+	uint64_t hash = 0xcbf29ce484222325ull;
+
+	for (int sheet = 0; sheet < sheet_count; sheet++)
+	{
+		char png_path[512];
+		FILE *png;
+		int32_t size = -1;
+
+		hash = prepared_hash(hash, names[sheet], strlen(names[sheet]) + 1);
+		snprintf(png_path, sizeof(png_path), "sprites/%s.png", names[sheet]);
+		if ((png = fopen(assets_path(folder, png_path), "rb")) != NULL)
+		{
+			if (fseek(png, 0, SEEK_END) == 0)
+				size = (int32_t)ftell(png);
+			fclose(png);
+		}
+		hash = prepared_hash(hash, &size, sizeof(size));
+	}
+	for (size_t index = 0; index < piece_count; index++)
+	{
+		const uint32_t fields[8] = { (uint32_t)pieces[index].sheet, (uint32_t)pieces[index].bits, pieces[index].x,
+			pieces[index].y, pieces[index].width, pieces[index].height, pieces[index].word, pieces[index].words };
+
+		hash = prepared_hash(hash, fields, sizeof(fields));
+	}
+	return hash;
+}
+
+/* The blocks' words from the prepared file, when it is there and its key and blocks are this load's */
+static int load_prepared(const char *folder, uint64_t key)
+{
+	FILE *input = fopen(assets_path(folder, "sprites/prepared.bin"), "rb");
+	char magic[8];
+	uint32_t format, order, count;
+	uint64_t stored;
+	int loaded;
+
+	if (!input)
+		return 0;
+	loaded = fread(magic, 1, 8, input) == 8 && memcmp(magic, PREPARED_MAGIC, 8) == 0
+		&& fread(&format, sizeof(format), 1, input) == 1 && format == PREPARED_FORMAT
+		&& fread(&order, sizeof(order), 1, input) == 1 && order == PREPARED_ORDER
+		&& fread(&stored, sizeof(stored), 1, input) == 1 && stored == key
+		&& fread(&count, sizeof(count), 1, input) == 1 && count == sprite_block_count;
+	for (size_t block = 0; loaded && block < sprite_block_count; block++)
+	{
+		uint32_t place[2];
+
+		loaded = fread(place, sizeof(place), 1, input) == 1 && place[0] == sprite_blocks[block].first
+			&& place[1] == sprite_blocks[block].count
+			&& fread(sprite_blocks[block].words, 4, sprite_blocks[block].count, input) == sprite_blocks[block].count;
+	}
+	fclose(input);
+	return loaded;
+}
+
+/* The blocks' words into the prepared file: written beside it, then put in its place, so a failed write
+   leaves no half file. A disk that is full or write-protected only costs the next load its speed. */
+static int save_prepared(const char *folder, uint64_t key)
+{
+	char final_path[1024], temporary_path[1024];
+	const uint32_t format = PREPARED_FORMAT, order = PREPARED_ORDER, count = (uint32_t)sprite_block_count;
+	FILE *output;
+	int written;
+
+	snprintf(final_path, sizeof(final_path), "%s", assets_path(folder, "sprites/prepared.bin"));
+	snprintf(temporary_path, sizeof(temporary_path), "%s", assets_path(folder, "sprites/prepared.tmp"));
+	if (!(output = fopen(temporary_path, "wb")))
+		return 0;
+	written = fwrite(PREPARED_MAGIC, 1, 8, output) == 8 && fwrite(&format, sizeof(format), 1, output) == 1
+		&& fwrite(&order, sizeof(order), 1, output) == 1 && fwrite(&key, sizeof(key), 1, output) == 1
+		&& fwrite(&count, sizeof(count), 1, output) == 1;
+	for (size_t block = 0; written && block < sprite_block_count; block++)
+	{
+		const uint32_t place[2] = { sprite_blocks[block].first, sprite_blocks[block].count };
+
+		written = fwrite(place, sizeof(place), 1, output) == 1
+			&& fwrite(sprite_blocks[block].words, 4, sprite_blocks[block].count, output) == sprite_blocks[block].count;
+	}
+	written = fclose(output) == 0 && written;
+	if (!written)
+	{
+		remove(temporary_path);
+		return 0;
+	}
+	remove(final_path);
+	if (rename(temporary_path, final_path) != 0)
+	{
+		remove(temporary_path);
+		return 0;
+	}
+	return 1;
+}
+
 int assets_read_sprites(const char *folder, void (*progress)(const char *))
 {
 	char *list = assets_read_file(assets_path(folder, "sprites/sheets.txt"));
@@ -319,7 +435,8 @@ int assets_read_sprites(const char *folder, void (*progress)(const char *))
 	int sheet_count = 0, sheet_room = 0;
 	sprite_piece *pieces = NULL;
 	size_t piece_count = 0, piece_room = 0;
-	int read = 1;
+	int read = 1, prepared = 0;
+	uint64_t key = 0;
 
 	if (!list)
 	{
@@ -373,8 +490,15 @@ int assets_read_sprites(const char *folder, void (*progress)(const char *))
 		if (!read)
 			snprintf(assets_problem, ASSETS_PROBLEM_SIZE, "no memory for the sprites");
 	}
+	/* the prepared file, when a load before this one left it and nothing has changed since */
+	if (read)
+	{
+		key = prepared_key(folder, names, sheet_count, pieces, piece_count);
+		if ((prepared = load_prepared(folder, key)) != 0 && progress)
+			progress("Loaded prepared sprites");
+	}
 	/* each sheet's pieces into their blocks: their pens as the chip's words */
-	for (int sheet = 0; read && sheet < sheet_count; sheet++)
+	for (int sheet = 0; read && !prepared && sheet < sheet_count; sheet++)
 	{
 		char png_path[512];
 		png_image image;
@@ -421,6 +545,12 @@ int assets_read_sprites(const char *folder, void (*progress)(const char *))
 				}
 		}
 		png_free(&image);
+	}
+	if (read && !prepared)
+	{
+		if (progress) progress("Saving prepared sprites");
+		if (!save_prepared(folder, key) && progress)
+			progress("Prepared sprites not saved: the next load prepares them again");
 	}
 	free(pieces);
 	free(names);
