@@ -310,6 +310,130 @@ static int sheet_pieces(const char *folder, const char *name, int sheet, sprite_
 	return 1;
 }
 
+/* ---- the prepared sprites: the blocks' words kept in sprites/prepared.bin, so a later load skips the
+   PNGs. The file: "ORSPRITE", a format number, 0x01020304 as this machine writes it, the key, the block
+   count, then each block's first, count and words, all as this machine keeps them. The key is a hash of the
+   sheets' names, every piece and the size of every sheet's PNG: a re-extraction that changes any of them
+   makes the file stale, and the sheets are prepared again and the file written anew. ---- */
+
+#define PREPARED_MAGIC "ORSPRITE"
+#define PREPARED_FORMAT 1u
+#define PREPARED_ORDER 0x01020304u
+
+static uint64_t prepared_hash(uint64_t hash, const void *data, size_t length)
+{
+	const uint8_t *bytes = data;
+
+	for (size_t index = 0; index < length; index++)
+		hash = (hash ^ bytes[index]) * 0x100000001b3ull;
+	return hash;
+}
+
+static uint64_t prepared_key(const char *folder, char **names, int sheet_count, const sprite_piece *pieces,
+	size_t piece_count)
+{
+	uint64_t hash = 0xcbf29ce484222325ull;
+
+	for (int sheet = 0; sheet < sheet_count; sheet++)
+	{
+		char png_path[512];
+		FILE *png;
+		int32_t size = -1;
+
+		hash = prepared_hash(hash, names[sheet], strlen(names[sheet]) + 1);
+		snprintf(png_path, sizeof(png_path), "sprites/%s.png", names[sheet]);
+		if ((png = fopen(assets_path(folder, png_path), "rb")) != NULL)
+		{
+			if (fseek(png, 0, SEEK_END) == 0)
+				size = (int32_t)ftell(png);
+			fclose(png);
+		}
+		hash = prepared_hash(hash, &size, sizeof(size));
+	}
+	for (size_t index = 0; index < piece_count; index++)
+	{
+		const uint32_t fields[8] = { (uint32_t)pieces[index].sheet, (uint32_t)pieces[index].bits, pieces[index].x,
+			pieces[index].y, pieces[index].width, pieces[index].height, pieces[index].word, pieces[index].words };
+
+		hash = prepared_hash(hash, fields, sizeof(fields));
+	}
+	return hash;
+}
+
+/* The blocks' words from the prepared file, when it is there and its key and blocks are this load's */
+static int load_prepared(const char *folder, uint64_t key)
+{
+	FILE *input = fopen(assets_path(folder, "sprites/prepared.bin"), "rb");
+	char magic[8];
+	uint32_t format, order, count;
+	uint64_t stored;
+	int loaded;
+
+	if (!input)
+		return 0;
+	loaded = fread(magic, 1, 8, input) == 8 && memcmp(magic, PREPARED_MAGIC, 8) == 0
+		&& fread(&format, sizeof(format), 1, input) == 1 && format == PREPARED_FORMAT
+		&& fread(&order, sizeof(order), 1, input) == 1 && order == PREPARED_ORDER
+		&& fread(&stored, sizeof(stored), 1, input) == 1 && stored == key
+		&& fread(&count, sizeof(count), 1, input) == 1 && count == sprite_block_count;
+	for (size_t block = 0; loaded && block < sprite_block_count; block++)
+	{
+		uint32_t place[2];
+
+		loaded = fread(place, sizeof(place), 1, input) == 1 && place[0] == sprite_blocks[block].first
+			&& place[1] == sprite_blocks[block].count
+			&& fread(sprite_blocks[block].words, 4, sprite_blocks[block].count, input) == sprite_blocks[block].count;
+	}
+	fclose(input);
+	return loaded;
+}
+
+/* The blocks' words into the prepared file, written in place: the key goes in as its complement first and
+   is put right only once every block is in, so a file the write left half done never matches a load's key.
+   (No file written beside it and renamed: a folder another program watches, such as a synced one on the
+   machine an emulator or a network share reads it from, may hold the new file open and refuse the rename.)
+   A disk that is full or write-protected only costs the next load its speed. NULL when saved, else the step
+   that failed, with the error in 'error'. */
+static const char *save_prepared(const char *folder, uint64_t key, int *error)
+{
+	char path[1024];
+	const uint32_t format = PREPARED_FORMAT, order = PREPARED_ORDER, count = (uint32_t)sprite_block_count;
+	const uint64_t unfinished = ~key;
+	const char *failed = NULL;
+	FILE *output;
+
+	snprintf(path, sizeof(path), "%s", assets_path(folder, "sprites/prepared.bin"));
+	errno = 0;
+	if (!(output = fopen(path, "wb")))
+	{
+		*error = errno;
+		return "create";
+	}
+	if (!(fwrite(PREPARED_MAGIC, 1, 8, output) == 8 && fwrite(&format, sizeof(format), 1, output) == 1
+		&& fwrite(&order, sizeof(order), 1, output) == 1 && fwrite(&unfinished, sizeof(unfinished), 1, output) == 1
+		&& fwrite(&count, sizeof(count), 1, output) == 1))
+		failed = "write";
+	for (size_t block = 0; !failed && block < sprite_block_count; block++)
+	{
+		const uint32_t place[2] = { sprite_blocks[block].first, sprite_blocks[block].count };
+
+		if (fwrite(place, sizeof(place), 1, output) != 1
+			|| fwrite(sprite_blocks[block].words, 4, sprite_blocks[block].count, output) != sprite_blocks[block].count)
+			failed = "write";
+	}
+	if (!failed && (fseek(output, 16, SEEK_SET) != 0 || fwrite(&key, sizeof(key), 1, output) != 1))
+		failed = "finish";
+	*error = errno;
+	if (fclose(output) != 0 && !failed)
+	{
+		failed = "close";
+		*error = errno;
+	}
+	if (failed)
+		remove(path);
+	return failed;
+}
+
 int assets_read_sprites(const char *folder, void (*progress)(const char *))
 {
 	char *list = assets_read_file(assets_path(folder, "sprites/sheets.txt"));
@@ -319,7 +443,8 @@ int assets_read_sprites(const char *folder, void (*progress)(const char *))
 	int sheet_count = 0, sheet_room = 0;
 	sprite_piece *pieces = NULL;
 	size_t piece_count = 0, piece_room = 0;
-	int read = 1;
+	int read = 1, prepared = 0;
+	uint64_t key = 0;
 
 	if (!list)
 	{
@@ -373,17 +498,40 @@ int assets_read_sprites(const char *folder, void (*progress)(const char *))
 		if (!read)
 			snprintf(assets_problem, ASSETS_PROBLEM_SIZE, "no memory for the sprites");
 	}
+	/* the prepared file, when a load before this one left it and nothing has changed since (the Amiga's:
+	   the other ports load the assets pack, or decode the PNGs fast enough) */
+	const int keep_prepared =
+#ifdef ORUNNERS_AMIGA
+		1;
+#else
+		0;
+#endif
+	if (read && keep_prepared)
+	{
+		key = prepared_key(folder, names, sheet_count, pieces, piece_count);
+		if ((prepared = load_prepared(folder, key)) != 0 && progress)
+			progress("Loaded prepared sprites");
+		else if (progress)
+			progress("Preparing sprites once; later launches skip this");
+	}
 	/* each sheet's pieces into their blocks: their pens as the chip's words */
-	for (int sheet = 0; read && sheet < sheet_count; sheet++)
+	for (int sheet = 0; read && !prepared && sheet < sheet_count; sheet++)
 	{
 		char png_path[512];
 		png_image image;
 		const char *wrong;
 
-		if (progress && (sheet % 16 == 0 || sheet + 1 == sheet_count))
+		if (progress && (sheet % 8 == 0 || sheet + 1 == sheet_count))
 		{
-			char message[80];
-			snprintf(message, sizeof(message), "Preparing sprite sheet %d of %d", sheet + 1, sheet_count);
+			/* a bar of 20 marks and the share done: the Amiga's loading window writes each such line over
+			   the last one (ports/amiga/loading.c), a log keeps them all */
+			char message[80], bar[21];
+			const int percent = (sheet + 1) * 100 / sheet_count;
+
+			for (int mark = 0; mark < 20; mark++)
+				bar[mark] = mark < percent / 5 ? '#' : '.';
+			bar[20] = 0;
+			snprintf(message, sizeof(message), "Sprites [%s] %3d%%  %d/%d", bar, percent, sheet + 1, sheet_count);
 			progress(message);
 		}
 		snprintf(png_path, sizeof(png_path), "sprites/%s.png", names[sheet]);
@@ -421,6 +569,21 @@ int assets_read_sprites(const char *folder, void (*progress)(const char *))
 				}
 		}
 		png_free(&image);
+	}
+	if (read && !prepared && keep_prepared)
+	{
+		const char *failed;
+		int error = 0;
+
+		if (progress) progress("Saving prepared sprites");
+		if ((failed = save_prepared(folder, key, &error)) != NULL && progress)
+		{
+			char message[160];
+
+			snprintf(message, sizeof(message), "Prepared sprites not saved (%s failed, error %d: %s): the next load "
+				"prepares them again", failed, error, error ? strerror(error) : "none given");
+			progress(message);
+		}
 	}
 	free(pieces);
 	free(names);
