@@ -196,4 +196,78 @@ __asm__(
 );
 #endif
 
+/* One tile row of a tilemap straight into the 16-bit output, n pixels from the pen at pens, stepping
+   delta (1 or -1) through the row: map writes colors[pen] (the caller puts its pen-0 colour in colors[0]),
+   over writes it only where the pen is not 0. */
+static void tile_map_c(uint16_t *out, const uint8_t *pens, int delta, int n, const uint16_t *colors)
+{
+	for (int k = 0; k < n; k++, pens += delta)
+		out[k] = colors[*pens];
+}
+
+static void tile_over_c(uint16_t *out, const uint8_t *pens, int delta, int n, const uint16_t *colors)
+{
+	for (int k = 0; k < n; k++, pens += delta)
+		if (*pens) out[k] = colors[*pens];
+}
+
+#if defined(ORUNNERS_AMIGA) && defined(__mc68000__) && !defined(ORUNNERS_C_MIXER)
+#define TILE_ROW_ASM 1
+void s32_tile_map16(uint16_t *out, const uint8_t *pens, int delta, int n, const uint16_t *colors);
+void s32_tile_over16(uint16_t *out, const uint8_t *pens, int delta, int n, const uint16_t *colors);
+__asm__(
+"	.text\n"
+"	.even\n"
+"| (out, pens, delta, n, colors on the stack; delta 1 or -1)\n"
+"	.globl _s32_tile_map16\n"
+"_s32_tile_map16:\n"
+"	movem.l d2/a2,-(sp)\n"
+"	move.l 12(sp),a0\n"
+"	move.l 16(sp),a1\n"
+"	move.l 24(sp),d2\n"
+"	move.l 28(sp),a2\n"
+"	subq.l #1,d2\n"
+"	jmi 9f\n"
+"	moveq #0,d0\n"
+"	tst.l 20(sp)\n"
+"	jmi 2f\n"
+"1:	move.b (a1)+,d0\n"
+"	move.w (a2,d0.l*2),(a0)+\n"
+"	dbra d2,1b\n"
+"	jra 9f\n"
+"2:	addq.l #1,a1\n"
+"3:	move.b -(a1),d0\n"
+"	move.w (a2,d0.l*2),(a0)+\n"
+"	dbra d2,3b\n"
+"9:	movem.l (sp)+,d2/a2\n"
+"	rts\n"
+"	.globl _s32_tile_over16\n"
+"_s32_tile_over16:\n"
+"	movem.l d2/a2,-(sp)\n"
+"	move.l 12(sp),a0\n"
+"	move.l 16(sp),a1\n"
+"	move.l 24(sp),d2\n"
+"	move.l 28(sp),a2\n"
+"	subq.l #1,d2\n"
+"	jmi 9f\n"
+"	moveq #0,d0\n"
+"	tst.l 20(sp)\n"
+"	jmi 2f\n"
+"1:	move.b (a1)+,d0\n"
+"	jeq 4f\n"
+"	move.w (a2,d0.l*2),(a0)\n"
+"4:	addq.l #2,a0\n"
+"	dbra d2,1b\n"
+"	jra 9f\n"
+"2:	addq.l #1,a1\n"
+"3:	move.b -(a1),d0\n"
+"	jeq 5f\n"
+"	move.w (a2,d0.l*2),(a0)\n"
+"5:	addq.l #2,a0\n"
+"	dbra d2,3b\n"
+"9:	movem.l (sp)+,d2/a2\n"
+"	rts\n"
+);
+#endif
+
 #endif

@@ -195,6 +195,7 @@ static struct
 {
 	s32_graphics graphics;
 	uint8_t tile_opacity[ADDRESSABLE_TILES / 4];
+	uint32_t tile_rows[ADDRESSABLE_TILES];         /* per tile: bit y set when row y is all opaque, bit 16 + y when all pen 0 */
 	uint8_t *image_pens;                    /* s32_video_init's: the tiles' pens taken out of the image */
 	const uint8_t **image_tiles;
 	const uint8_t *sprite_rom;              /* s32_video_init's image of the sprite chips */
@@ -316,6 +317,14 @@ static void classify_tiles(const s32_graphics *graphics)
 	for (unsigned tile = 0; tile < graphics->tile_count && tile < ADDRESSABLE_TILES; tile++)
 	{
 		const uint8_t *pens = graphics->tile_pens[tile];
+		uint32_t rows = 0;
+		for (int y = 0; y < 16; y++)
+		{
+			const uint8_t *row = pens ? pens + 16 * y : (const uint8_t *)transparent_row;
+			if (!memchr(row, 0, 16)) rows |= 1u << y;
+			else if (!memcmp(row, transparent_row, 16)) rows |= 0x10000u << y;
+		}
+		video.tile_rows[tile] = rows;
 		if (!pens)
 			continue;
 		unsigned kind;
@@ -2978,7 +2987,119 @@ static inline int sprite_run(const uint16_t *sprites, uint16_t *out16, uint8_t *
 	return out16 ? sprite_run_c(sprites, out16, true, cache, x) : sprite_run_c(sprites, out8, false, cache, x);
 }
 
-static void direct_spans(road_strip *strips, sky_strip *skies, sprite_color *colors, const mixing *setup,
+/* The 16 colours of one palette group of a tilemap ((cell & 0x1ff0) | pen picks the colour), for one
+   frame: the layer's palette setup is the same for the whole frame. Pen 0 is the caller's. */
+typedef struct color_groups
+{
+	uint16_t key[64];
+	uint16_t rgb[64][16];
+} color_groups;
+
+static uint16_t *group_colors(color_groups *groups, const mix_layer *layer, unsigned cell)
+{
+	const unsigned group = (cell & 0x1ff0) >> 4, slot = group & 63;
+	if (groups->key[slot] != group + 1)
+	{
+		for (unsigned pen = 1; pen < 16; pen++)
+			groups->rgb[slot][pen] = packed_colors[palette_color(0, layer, (int)((cell & 0x1ff0) | pen)) & 0x7fff];
+		groups->key[slot] = (uint16_t)(group + 1);
+	}
+	return groups->rgb[slot];
+}
+
+static inline void tile_map(uint16_t *out, const uint8_t *pens, int delta, int n, const uint16_t *colors)
+{
+#ifdef TILE_ROW_ASM
+	if (!mixer_c)
+	{
+		s32_tile_map16(out, pens, delta, n, colors);
+		return;
+	}
+#endif
+	tile_map_c(out, pens, delta, n, colors);
+}
+
+static inline void tile_over(uint16_t *out, const uint8_t *pens, int delta, int n, const uint16_t *colors)
+{
+#ifdef TILE_ROW_ASM
+	if (!mixer_c)
+	{
+		s32_tile_over16(out, pens, delta, n, colors);
+		return;
+	}
+#endif
+	tile_over_c(out, pens, delta, n, colors);
+}
+
+/* The scenery at native scale from x to end, straight from its tiles' pens (native_scenery_span's pixels) */
+static void sky_tiles(color_groups *groups, const zoomed_row *row, const mix_layer *sky,
+	unsigned background, int x, int end, uint16_t *out)
+{
+	const int step = row->x_step == (1u << 20) ? 1 : -1;
+	unsigned column = (row->x_start >> 20) + step * (x - video.visible.left - video.side);
+	while (x < end)
+	{
+		const int within = column & 15;
+		int count = step > 0 ? 16 - within : within + 1;
+		if (count > end - x) count = end - x;
+		const unsigned page = row->pages[(column >> 9) & 1];
+		const unsigned cell = video_word((page << 9) | ((row->line >> 4) << 5) | ((column >> 4) & 31));
+		const unsigned tile = tile_index(((unsigned)row->bank << 13) | (cell & 0x1fff));
+		const unsigned line = (row->line & 15) ^ ((cell & 0x8000) ? 15 : 0);
+		const unsigned flip = (cell & 0x4000) ? 15 : 0;
+		const uint8_t *pixels = video.graphics.tile_pens[tile];
+		if (pixels)
+		{
+			uint16_t *colors = group_colors(groups, sky, cell);
+			colors[0] = (uint16_t)background;
+			tile_map(out + x, pixels + line * 16 + (within ^ flip), flip ? -step : step, count, colors);
+		}
+		else fill_rgb(out + x, background, count);
+		x += count;
+		column += count * step;
+	}
+}
+
+/* A sprite-free stretch of a row over shaded or native-scale scenery, from i to end, tile by tile:
+   a solid road row is mapped straight to its colours; otherwise the scenery (or the sky band's
+   shade) goes down first and the road's own pixels over it. The pixels are direct_pixel's. */
+static void road_tiles(color_groups *groups, const mix_layer *road, const mix_layer *sky,
+	const zoomed_row *sky_row, const scrolled_row *row, uint16_t *out, int i, int end,
+	unsigned background, const sky_shade *shade)
+{
+	VCOUNT(9, end - i);
+	unsigned col = row->x_start + row->x_step * (i - video.visible.left - video.side);
+	while (i < end)
+	{
+		const int at = row->x_step > 0 ? col & 15 : 15 - (int)(col & 15);
+		int n = 16 - at;
+		if (n > end - i) n = end - i;
+		const unsigned page = row->pages[(col >> 9) & 1];
+		const uint16_t cell = video_word((page << 9) | ((unsigned)(row->line >> 4) << 5) | ((col >> 4) & 31));
+		const unsigned line = (row->line & 15) ^ (cell & 0x8000 ? 15 : 0);
+		const bool flip = ((cell & 0x4000) != 0) ^ (row->x_step < 0);
+		const unsigned tile = tile_index(((unsigned)row->bank << 13) | (cell & 0x1fff));
+		const uint32_t rows = video.tile_rows[tile];
+		const uint8_t *pixels = video.graphics.tile_pens[tile];
+		const bool solid = (rows & (1u << line)) != 0;
+		if (!solid)
+		{
+			if (shade) fill_rgb(out + i, shade->normal, n);
+			else sky_tiles(groups + 1, sky_row, sky, background, i, i + n, out);
+		}
+		if (pixels && !(rows & (0x10000u << line)))
+		{
+			const uint16_t *colors = group_colors(groups, road, cell);
+			const uint8_t *p = pixels + line * 16 + (flip ? 15 - at : at);
+			if (solid) tile_map(out + i, p, flip ? -1 : 1, n, colors);
+			else tile_over(out + i, p, flip ? -1 : 1, n, colors);
+		}
+		i += n;
+		col += n * row->x_step;
+	}
+}
+
+static void direct_spans(road_strip *strips, sky_strip *skies, sprite_color *colors, color_groups *groups, const mixing *setup,
 	const mix_layer *road, const mix_layer *sky, const mix_layer *back, const zoomed_row *sky_row,
 	const scrolled_row *row, int y, int backdrop, const sky_shade *shade, bool native_scale)
 {
@@ -2991,7 +3112,10 @@ static void direct_spans(road_strip *strips, sky_strip *skies, sprite_color *col
 	{
 		int first = x;
 		while (x < 320 && (sprites[x] & sprites[x + 1]) == 0xffff) x += 2;
-		if (x != first)
+		if (x != first && out16 && groups && (shade || native_scale))
+			road_tiles(groups, road, sky, sky_row, row, out16, first, x,
+				packed_colors[palette_color(0, back, backdrop) & 0x7fff], shade);
+		else if (x != first)
 		{
 			int i = first;
 			unsigned col = row->x_start + row->x_step * (i - video.visible.left - video.side);
@@ -3129,6 +3253,10 @@ static void draw_dense_road(const mixing *setup, const mix_layer *road, const mi
 	road_strip strips[64] = {0};
 	sky_strip skies[SKY_STRIPS] = {0};
 	sprite_color colors[256] = {0};
+	static color_groups groups[2];
+	memset(groups[0].key, 0, sizeof groups[0].key);
+	memset(groups[1].key, 0, sizeof groups[1].key);
+	color_groups *const tiled = video.graphics.tile_count <= ADDRESSABLE_TILES ? groups : NULL;
 	sky_band band = { .map_row = -1, .cell = -1 };
 	bool in_sky = scenery_filter != NULL;
 	for (int y = 0; y < HEIGHT; y++)
@@ -3140,7 +3268,7 @@ static void draw_dense_road(const mixing *setup, const mix_layer *road, const mi
 		const int backdrop = backdrop_pen(y);
 		if ((y & 31) == 31) VIDEO_PUMP();
 		if (frame_double && (y & 1)) continue;
-		direct_spans(strips, skies, colors, setup, road, sky, back, &sky_row, &road_row, y, backdrop, shade, native_scale);
+		direct_spans(strips, skies, colors, tiled, setup, road, sky, back, &sky_row, &road_row, y, backdrop, shade, native_scale);
 		if (frame_double) double_direct_row(y);
 	}
 }

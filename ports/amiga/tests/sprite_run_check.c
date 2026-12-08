@@ -53,6 +53,8 @@ static struct state
 	uint32_t words[80];
 	uint16_t word_of[420], lookup[256], row_c[1300], row_asm[1300];
 	uint8_t shift_of[420], skip_of[420];
+	uint8_t tile_pens[64];
+	uint16_t tile_colors[16];
 } *const state = (struct state *)0x100000;
 #define seed (state->seed)
 #define sprites (state->sprites)
@@ -145,6 +147,40 @@ static unsigned long column_check(unsigned long *written)
 	return wrong;
 }
 
+/* Tile rows: random pens (some 0) and colours, read forwards or backwards, mapped and laid over */
+static unsigned long tile_check(unsigned long *written)
+{
+	unsigned long wrong = 0;
+	for (int round = 0; round < 50000; round++)
+	{
+		for (int i = 0; i < 64; i++) state->tile_pens[i] = (uint8_t)(random() & 3 ? random() & 15 : 0);
+		for (int i = 0; i < 16; i++) state->tile_colors[i] = (uint16_t)random();
+		const int delta = random() & 1 ? 1 : -1;
+		const int n = (int)(random() % 18);
+		const uint8_t *pens = state->tile_pens + 24;
+		const int over = random() & 1;
+		for (int i = 0; i < 1300; i++) state->row_c[i] = state->row_asm[i] = (uint16_t)(0x1234 + i);
+		if (over)
+		{
+			tile_over_c(state->row_c + 650, pens, delta, n, state->tile_colors);
+			s32_tile_over16(state->row_asm + 650, pens, delta, n, state->tile_colors);
+		}
+		else
+		{
+			tile_map_c(state->row_c + 650, pens, delta, n, state->tile_colors);
+			s32_tile_map16(state->row_asm + 650, pens, delta, n, state->tile_colors);
+		}
+		int same = 1;
+		for (int i = 0; i < 1300; i++)
+		{
+			if (state->row_c[i] != state->row_asm[i]) same = 0;
+			if (state->row_c[i] != (uint16_t)(0x1234 + i)) (*written)++;
+		}
+		if (!same) wrong++;
+	}
+	return wrong;
+}
+
 int main(void)
 {
 	unsigned long cases = 0, runs = 0, written = 0, wrong = 0;    /* (runs, written: the sprite run summary) */
@@ -191,6 +227,13 @@ int main(void)
 			}
 		}
 	}
+	unsigned long tile_pixels = 0;
+	const unsigned long tile_wrong = tile_check(&tile_pixels);
+	put("tile rows, 68k assembly against C: 50000 rows, ");
+	put_number(tile_pixels);
+	put(" pixels written, ");
+	put_number(tile_wrong);
+	put(tile_wrong ? " DIFFERENT\n" : " different\n");
 	unsigned long column_pixels = 0;
 	const unsigned long column_wrong = column_check(&column_pixels);
 	put("sprite columns, 68k assembly against C: 20000 rows, ");
@@ -207,5 +250,5 @@ int main(void)
 	put(" pixels written, ");
 	put_number(wrong);
 	put(wrong ? " DIFFERENT\n" : " different\n");
-	return wrong != 0 || column_wrong != 0;
+	return wrong != 0 || column_wrong != 0 || tile_wrong != 0;
 }
