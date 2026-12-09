@@ -65,6 +65,31 @@ static struct
    before; then z80_block_events does it all, by the rules at the top */
 struct sound_z80_clock sound_z80;    /* (sound/support.h: z80_block's usual case reads it where it is called) */
 bool sound_z80_call;    /* sound_z80_calls */
+/* SOUNDSKIP (a trial, not the original's timing): a pass of the main loop that changed nothing outside its
+   interrupts (no byte of memory, no chip register given another value: a voice, register or address
+   chosen again is no change) is taken to be idle, and up to sound_skip_passes of the passes after it only
+   move the clock on by its cycles, in steps, the interrupts and timers coming as they fall due; then a
+   pass runs again. 0: every pass runs (the original's timing, bit-identical) */
+static uint32_t sound_writes;    /* (the changes counted) */
+static uint8_t pcm_voice, pcm_register, pcm_shadow[32][8], fm_address[2], fm_shadow[2][256];
+
+void sound_skip_note(uint16_t address, uint8_t value)
+{
+	if (address == 0xc001u) { pcm_voice = value; return; }
+	if (address == 0xc002u) { pcm_register = value; return; }
+	if (address == 0xc000u)
+	{
+		uint8_t *const shadow = &pcm_shadow[pcm_voice & 31][pcm_register & 7];
+		if (*shadow != value || !(pcm_register < 8)) sound_writes++;
+		*shadow = value;
+		return;
+	}
+	if (s32_z80_read(address) != value) sound_writes++;
+}
+int sound_skip_passes;
+uint32_t sound_skip_counts[3];    /* (SOUNDSKIP: passes run, passes skipped, runs found idle) */
+static uint32_t irq_writes;
+static uint64_t irq_cycles;
 
 /* whether the next block has more to see to than its time (z80_block) */
 static bool events_due(void)
@@ -125,9 +150,13 @@ static void z80_block_events(int cycles, int fetches)
 		if (!z80.interrupts || z80.after_ei || !z80.line)
 			break;
 		z80.interrupts = false;
+		const uint64_t irq_start = sound_z80.clock;
+		const uint32_t writes_before = sound_writes;
 		sound_z80.clock += INTERRUPT_CYCLES;
 		sound_z80.refresh++;
 		sound_irq();
+		irq_writes += sound_writes - writes_before;
+		irq_cycles += sound_z80.clock - irq_start;
 	}
 	z80.after_ei = false;
 	attend();
@@ -209,6 +238,11 @@ uint16_t z80_read16(uint16_t address)
 
 void z80_write16(uint16_t address, uint16_t value)
 {
+	if (sound_skip_passes)
+	{
+		sound_skip_note(address, (uint8_t)value);
+		sound_skip_note((uint16_t)(address + 1), (uint8_t)(value >> 8));
+	}
 	s32_z80_write(address, (uint8_t)value);
 	s32_z80_write((uint16_t)(address + 1), (uint8_t)(value >> 8));
 }
@@ -220,6 +254,17 @@ uint8_t port_in(uint8_t port)
 
 void port_out(uint8_t port, uint8_t value)
 {
+	if (sound_skip_passes && port != 0xc1u)    /* (0xC1: the interrupt's acknowledge) */
+	{
+		if ((port & 0xf1u) == 0x80u) fm_address[(port >> 1) & 1] = value;
+		else if ((port & 0xf1u) == 0x81u)
+		{
+			uint8_t *const shadow = &fm_shadow[(port >> 1) & 1][fm_address[(port >> 1) & 1]];
+			if (*shadow != value) sound_writes++;
+			*shadow = value;
+		}
+		else sound_writes++;
+	}
 	/* the MultiPCM's samples up to now come from the banks as they were */
 	if ((port & 0xf0) == 0xb0)
 		sound_chips_pcm_banks_changing();
@@ -229,6 +274,7 @@ void port_out(uint8_t port, uint8_t value)
 void move_block(uint16_t source, uint16_t destination, uint16_t count, bool upward)
 {
 	const uint32_t rounds = count ? count : 0x10000;
+	if (sound_skip_passes) sound_writes++;
 
 	for (uint32_t round = 0; round < rounds; round++)
 	{
@@ -268,8 +314,46 @@ static void on_time_passes(uint64_t until)
 		z80.running = true;
 		sound_reset();
 	}
+	if (!sound_skip_passes)
+	{
+		while (board_time(sound_z80.clock) < until)
+			sound_main_loop();
+		return;
+	}
+	/* (SOUNDSKIP: see sound_skip_passes) */
+	static uint64_t idle_cycles;
+	static uint32_t idle_fetches;
+	static int skipped;
 	while (board_time(sound_z80.clock) < until)
+	{
+		if (idle_cycles && skipped < sound_skip_passes)
+		{
+			uint64_t left = idle_cycles;
+			uint32_t fetches = idle_fetches;
+			while (left)
+			{
+				const int step = left > 200u ? 200 : (int)left;
+				const int fetch = fetches > 40u ? 40 : (int)fetches;
+				z80_block(step, fetch);
+				left -= (uint64_t)step;
+				fetches -= (uint32_t)fetch;
+			}
+			sound_skip_counts[1]++;
+			skipped++;
+			continue;
+		}
+		const uint64_t start = sound_z80.clock;
+		const uint32_t refresh = sound_z80.refresh, writes = sound_writes;
+		irq_writes = 0;
+		irq_cycles = 0;
 		sound_main_loop();
+		skipped = 0;
+		const uint64_t spent = sound_z80.clock - start - irq_cycles;
+		idle_cycles = sound_writes - writes == irq_writes && spent < 20000u ? spent : 0;
+		sound_skip_counts[0]++;
+		sound_skip_counts[2] += idle_cycles != 0;
+		idle_fetches = sound_z80.refresh - refresh;
+	}
 }
 
 static void on_sound_irq(bool asserted, uint8_t vector)

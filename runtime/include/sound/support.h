@@ -73,7 +73,13 @@ extern const size_t sound_table_count;
 
 static inline uint8_t z80_read8(uint16_t address) { return s32_z80_read(address); }
 uint16_t z80_read16(uint16_t address);
-static inline void z80_write8(uint16_t address, uint8_t value) { s32_z80_write(address, value); }
+extern int sound_skip_passes;    /* (SOUNDSKIP, sound_cpu.c) */
+void sound_skip_note(uint16_t address, uint8_t value);    /* (SOUNDSKIP: a write that changes something) */
+static inline void z80_write8(uint16_t address, uint8_t value)
+{
+	if (sound_skip_passes) sound_skip_note(address, value);
+	s32_z80_write(address, value);
+}
 void z80_write16(uint16_t address, uint16_t value);
 uint8_t port_in(uint8_t port);
 void port_out(uint8_t port, uint8_t value);

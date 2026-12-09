@@ -96,6 +96,18 @@ static void charge(void)
 	last_audio = audio;
 }
 
+/* (the sampler, sampler.c: the part being charged, and the last tick's scene) */
+static unsigned last_scene;
+int amiga_profile_part(void)
+{
+	return current;
+}
+
+unsigned amiga_profile_scene(void)
+{
+	return last_scene;
+}
+
 int s32_profile_enter(int part)
 {
 	const int previous = current;
@@ -169,6 +181,7 @@ void amiga_profile_tick(bool drawn, bool presented, bool doubled, bool half, uns
 	for (int p = 0; p < PARTS; p++)
 		if (p != S32_PROFILE_WAIT) work += tick_part[p];
 	if (scene >= SCENES) scene = 0;
+	last_scene = scene;
 
 	window *w = &open_window;
 	w->ticks++;

@@ -277,7 +277,7 @@ if(ORUNNERS_DECOMPILED AND ORUNNERS_SOUND_DECOMPILED)
 		# the profiling build (OR060-PROF): where each game tick's time goes, printed when the game ends
 		option(ORUNNERS_PROFILE "Amiga: time the parts of each game tick (ports/amiga/profile.c)" OFF)
 		if(ORUNNERS_PROFILE)
-			target_sources(OutRunners PRIVATE ports/amiga/profile.c)
+			target_sources(OutRunners PRIVATE ports/amiga/profile.c ports/amiga/sampler.c)
 			foreach(target IN ITEMS OutRunners orunners_game orunners_sound s32runtime)
 				target_compile_definitions(${target} PRIVATE ORUNNERS_PROFILE)
 			endforeach()

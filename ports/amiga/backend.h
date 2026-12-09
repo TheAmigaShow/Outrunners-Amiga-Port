@@ -18,6 +18,9 @@ void amiga_video_request_double(bool enabled);
 void amiga_video_use_c_mixer(bool enabled);
 void amiga_video_use_old_rows(bool enabled);
 void amiga_video_use_old_sky(bool enabled);
+/* (profiling builds, SAMPLE: where the game's task is, a thousand times a second; sampler.c) */
+bool amiga_sampler_start(void);
+void amiga_sampler_stop(const char *path);
 bool amiga_video_c_mixer(void);
 bool amiga_video_frame_double(void);
 void amiga_display_close(void);

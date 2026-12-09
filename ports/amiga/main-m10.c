@@ -177,6 +177,7 @@ static bool skip_race_draw(enum audio_scene scene, bool can_skip)
    memory's speed; and (PROF12, without sprites) the rows' setup alone, the rows with no road, and those
    with road. */
 static bool mix_bench;
+static bool sampling;    /* (SAMPLE: sampler.c, written to SAMPLES.bin) */
 #ifdef ORUNNERS_PROFILE
 static void run_mix_bench(void)
 {
@@ -724,6 +725,7 @@ static int run_game(int argc, char **argv)
 	static char data_probe;
 
 	bool pair_scenery = true, eager_sprites = false, exact_fades = false, menu_mixer = false, simple_sprites = false, frame_state = false, old_z80 = false, old_pcm = false, pace_given = false, half = false, live = false, require_pcm22 = false, use_pcm16 = false;
+	int sound_skip = 0;    /* (SOUNDSKIP: idle sound passes skipped after one) */
 	int8_t *bank = NULL;
 	while (argc > 1)
 	{
@@ -742,7 +744,9 @@ static int run_game(int argc, char **argv)
 		else if (!strcmp(option, "OLDROWS")) amiga_video_use_old_rows(true);
 		else if (!strcmp(option, "OLDSKY")) amiga_video_use_old_sky(true);
 		else if (!strcmp(option, "OLDGAME")) program_old_game = 1;
+		else if (!strcmp(option, "SOUNDSKIP")) sound_skip = 3;
 		else if (!strcmp(option, "MIXBENCH")) mix_bench = true;
+		else if (!strcmp(option, "SAMPLE")) sampling = true;
 		else if (!strcmp(option, "OPENINGTRACE")) trace_opening = audio_stats = true;
 		else if (!strcmp(option, "CHIMETRACE")) trace_chime = audio_stats = true;
 		else if (!strcmp(option, "AUDIOSTATS")) audio_stats = true;
@@ -764,7 +768,7 @@ static int run_game(int argc, char **argv)
 	}
 	if ((require_pcm22 && use_pcm16) || argc > 5 || (argc > 1 && strcmp(argv[1], "AGA") && strcmp(argv[1], "RTG") && strcmp(argv[1], "P96")))
 	{
-		fprintf(stderr, "Usage: OutRunners [AGA|RTG|P96] [assets-directory [benchmark-script [first-frame]]] [HALF] [FINE] [EAGER] [EXACTFADES] [MENUMIXER] [SIMPLESPRITES] [FRAMESTATE] [OLDZ80] [OLDPCM] [OLDROWS] [OLDSKY] [OLDGAME] [MIXBENCH] [ADAPTIVE|FIXEDPACE] [LIVE] [PCM22|PCM16] [AUDIOSTATS] [CHIMETRACE] [OPENINGTRACE] [FXGUARD] [MENU30|FIXEDMENU] [FX512] [AGC] [TICKSOUND]\nDisplay check: OutRunners AGATEST or P96TEST\n");
+		fprintf(stderr, "Usage: OutRunners [AGA|RTG|P96] [assets-directory [benchmark-script [first-frame]]] [HALF] [FINE] [EAGER] [EXACTFADES] [MENUMIXER] [SIMPLESPRITES] [FRAMESTATE] [OLDZ80] [OLDPCM] [OLDROWS] [OLDSKY] [OLDGAME] [SOUNDSKIP] [MIXBENCH] [SAMPLE] [ADAPTIVE|FIXEDPACE] [LIVE] [PCM22|PCM16] [AUDIOSTATS] [CHIMETRACE] [OPENINGTRACE] [FXGUARD] [MENU30|FIXEDMENU] [FX512] [AGC] [TICKSOUND]\nDisplay check: OutRunners AGATEST or P96TEST\n");
 		return 1;
 	}
 	if (argc > 1 && !strcmp(argv[1], "RTG")) display = AMIGA_RTG;
@@ -909,6 +913,7 @@ static int run_game(int argc, char **argv)
 		sound_cpu_attach();
 		sound_z80_calls(old_z80);    /* (OLDZ80: every block of the sound program calls for its time, as before PROF11) */
 		multipcm_old_loop = old_pcm;    /* (OLDPCM: the MultiPCM's voices through their first loop) */
+		sound_skip_passes = sound_skip;    /* (SOUNDSKIP: a trial, not bit-identical) */
 #ifdef ORUNNERS_PROFILE
 		sound_program_time = s32_board.time_passes;
 		s32_board.time_passes = profiled_sound_time;
@@ -935,9 +940,12 @@ static int run_game(int argc, char **argv)
 		play_start = deadline = ticks();
 #ifdef ORUNNERS_PROFILE
 		amiga_profile_start();
+		if (sampling && !amiga_sampler_start())
+			printf("SAMPLER: could not start\n");
 #endif
 		program_run();
 #ifdef ORUNNERS_PROFILE
+		if (sampling) amiga_sampler_stop("SAMPLES.bin");
 		profile_display = amiga_display_describe();
 #endif
 		if (audio_stats) play_end = ticks();
