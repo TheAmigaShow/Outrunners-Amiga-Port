@@ -92,6 +92,15 @@ void s32_video_pair_scenery_rows(bool enabled)
 		draw_all_deferred();
 	pair_scenery_rows = enabled;
 }
+
+static bool simple_sprites;    /* (s32_video_simple_sprites: every large sprite sampled as scenery is) */
+
+void s32_video_simple_sprites(bool enabled)
+{
+	if (enabled != simple_sprites)
+		draw_all_deferred();
+	simple_sprites = enabled;
+}
 static bool (*scenery_filter)(uint32_t);
 
 void s32_video_set_output(void *buffer, s32_packed_format format, bool half)
@@ -271,6 +280,14 @@ static uint16_t video_register(uint32_t offset)
 static uint16_t mixer_register(int screen, uint32_t offset)
 {
 	return s32_board.mixer[screen][offset / 2];
+}
+
+/* Screen 0's road layer (NBG2) is mixed above its scenery (NBG0), as while racing; menus have them
+   the other way round (s32_video_simple_sprites applies only then: a rule of the layers, not of a scene) */
+static bool road_over_scenery(void)
+{
+	const unsigned road = mixer_register(0, 0x20 + 2 * LAYER_NBG2) & 0x0f, scenery = mixer_register(0, 0x20 + 2 * LAYER_NBG0) & 0x0f;
+	return road && scenery && (road << 3 | (6 - LAYER_NBG2)) > (scenery << 3 | (6 - LAYER_NBG0));
 }
 
 /* Where the sprite list and its control bytes are read from: the board's, or a deferred list's copy while
@@ -1863,7 +1880,7 @@ static int draw_sprite(uint32_t entry, int x_offset, int y_offset, const area *i
 		const bool reuse = packed_output && abs(y_end - y) >= 4;
 		const int visible_width = right - left + 1;
 		const bool paired = !pens && reuse && !half_scenery && visible_width >= 48 && abs(y_end - y) >= 32
-			&& scenery_filter && scenery_filter(frame_address);
+			&& scenery_filter && ((simple_sprites && road_over_scenery()) || scenery_filter(frame_address));
 		sprite_art *art = !pens && reuse && !paired && bits == 4 && s32_workers_count() == 0
 			? cached_art(frame_address, source_width * 8, source_height, end_pen) : NULL;
 		unsigned source_y = phase >> 16;
@@ -3503,6 +3520,168 @@ static void draw_overlay_scene(mixing *setup, const mix_layer *text,
 	}
 }
 
+/* ---- the scenery above the road (car select, the route map) ---- */
+
+static bool menu_direct = true;    /* (s32_video_menu_direct) */
+#ifdef S32_VIDEO_CHECK
+static unsigned long video_check_swapped;    /* (tests: frames drawn by draw_swapped) */
+#endif
+
+void s32_video_menu_direct(bool enabled)
+{
+	menu_direct = enabled;
+}
+
+/* One pixel of a screen whose scenery ('top') is above the road ('under'): the first of the scenery, the
+   road and the backdrop that is not transparent, unless a sprite group above it draws, or shadows it
+   (direct_pixel's rule, the general mixer's, with the two layers the other way round) */
+static inline unsigned swapped_pixel(const mixing *setup, const mix_layer *top, const mix_layer *under,
+	const mix_layer *back, unsigned top_pen, unsigned under_pen, unsigned sprite, int backdrop)
+{
+	const mix_layer *layer = top_pen ? top : under_pen ? under : back;
+	int pen = top_pen ? (int)top_pen : under_pen ? (int)under_pen : backdrop;
+	const mix_layer *sp = &setup->sprites[(sprite >> setup->grouping.shift) & setup->grouping.mask];
+	const int sprite_pen = sprite & setup->sprite_bits;
+	const bool draws_sprite = (sprite & 0x7fff) != 0x7fff && (sprite_pen & 0x7ffe) != setup->shadow_pen;
+	bool shadow = false;
+	if (sprite != 0xffff && sp->priority > layer->priority)
+	{
+		shadow = (~sprite & setup->shadow_mask) != 0;
+		if (draws_sprite)
+		{
+			layer = sp;
+			pen = sprite_pen;
+		}
+		else if ((sprite & 0x7fff) != 0x7fff)
+			shadow = true;
+	}
+	const unsigned color = palette_color(0, layer, pen) & 0x7fff;
+	return shadow ? direct_shadow(color) : direct_color(color);
+}
+
+/* One row's inputs for swapped_color */
+typedef struct swapped_row_state
+{
+	const mixing *setup;
+	const mix_layer *top, *under, *back;
+	sprite_color *colors, *colors_under;    /* (sprites above both layers; above the road) */
+	color_groups *groups;
+	const uint16_t *up, *low, *sprites;
+	int backdrop;
+	unsigned background;
+} swapped_row_state;
+
+/* The colour at x: a tile layer's from its palette group's 16 (the group of the pixel before it, most
+   often), a sprite's above both layers from the frame's cache, the rest by swapped_pixel */
+static inline unsigned swapped_color(const swapped_row_state *row, int x, unsigned *groups_seen,
+	const uint16_t **seen_colors)
+{
+	const unsigned sprite = row->sprites[x], a = row->up[x], b = row->low[x];
+	unsigned color;
+	if (sprite == 0xffff)
+	{
+		const unsigned pixel = a ? a : b;
+		if (!pixel) return row->background;
+		const int which = a ? 0 : 1;
+		if (groups_seen[which] != (pixel | 15))
+		{
+			groups_seen[which] = pixel | 15;
+			seen_colors[which] = group_colors(&row->groups[which], which ? row->under : row->top, pixel);
+		}
+		return seen_colors[which][pixel & 15];
+	}
+	if (visible_sprite(row->colors, row->setup, row->top, sprite, &color))    /* (a sprite above both layers: its colour) */
+		return color;
+	if (!a && visible_sprite(row->colors_under, row->setup, row->under, sprite, &color))    /* (no scenery: above the road) */
+		return color;
+	color = swapped_pixel(row->setup, row->top, row->under, row->back, a, b, sprite, row->backdrop);
+	return color;
+}
+
+static void swapped_row16(const swapped_row_state *row, uint16_t *out, int step)
+{
+	unsigned seen[2] = { 0, 0 };
+	const uint16_t *colors[2] = { NULL, NULL };
+	if (step == 2)
+		for (int x = 0; x < 320; x += 2)
+			out[x] = out[x + 1] = (uint16_t)swapped_color(row, x, seen, colors);
+	else
+		for (int x = 0; x < 320; x++)
+			out[x] = (uint16_t)swapped_color(row, x, seen, colors);
+}
+
+static void swapped_row8(const swapped_row_state *row, uint8_t *out, int step)
+{
+	unsigned seen[2] = { 0, 0 };
+	const uint16_t *colors[2] = { NULL, NULL };
+	if (step == 2)
+		for (int x = 0; x < 320; x += 2)
+			out[x] = out[x + 1] = (uint8_t)swapped_color(row, x, seen, colors);
+	else
+		for (int x = 0; x < 320; x++)
+			out[x] = (uint8_t)swapped_color(row, x, seen, colors);
+}
+
+/* The frame, row by row: the two layers' pens straight from their maps (no layer buffers), each tile
+   layer's colours by palette group and the sprites' by pen for the frame, the rest by swapped_pixel.
+   Rows with the text or bitmap layer on them go through the general mixer, as draw_overlay_scene's do. */
+#if defined(ORUNNERS_AMIGA) && defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static void draw_swapped(mixing *setup, const mix_layer *top, const mix_layer *under, const mix_layer *back,
+	const mix_layer *text, const mix_layer *bitmap)
+{
+	const zoomed_layer top_map = prepare_zoomed(0, NULL);
+	const scrolled_layer under_map = prepare_scrolled(2);
+	sprite_color colors[256] = {0};
+	sprite_color colors_under[256] = {0};
+	static color_groups groups[2];
+	memset(groups[0].key, 0, sizeof groups[0].key);
+	memset(groups[1].key, 0, sizeof groups[1].key);
+	const int step = frame_double ? 2 : 1;    /* (2x2: the even pixels of the even rows, as the sampled mixer) */
+	for (int y = 0; y < HEIGHT; y++)
+	{
+		if ((y & 31) == 31) VIDEO_PUMP();
+		if (frame_double && (y & 1)) continue;
+		const zoomed_row top_row = zoomed_row_at(&top_map, y);
+		const scrolled_row under_row = scrolled_row_at(&under_map, y);
+		const int backdrop = backdrop_pen(y);
+		if ((text && !video.layers[LAYER_TEXT].empty[y]) || (bitmap && !video.layers[LAYER_BITMAP].empty[y]))
+		{
+			layer *road_layer = &video.layers[LAYER_NBG2];
+			road_layer->empty[y] = scrolled_span(&under_row, road_layer->pixels[y], 0, 320) == 320;
+			draw_visible_sky(&top_row, y, 0);
+			for (int x = 0; x < 320; ++x)
+				video.layers[LAYER_BACKDROP].pixels[y][x] = backdrop;
+			mix_rows(setup, y, y);
+			continue;
+		}
+		uint16_t up[320], low[320];
+		if (zoomed_unit(&top_row))
+			zoomed_unit_span(&top_row, up, 0, 320);
+		else
+			for (int x = 0; x < 320; x += step)
+				up[x] = zoomed_pixel(&top_row, x);
+		scrolled_span(&under_row, low, 0, 320);
+		swapped_row_state row = { setup, top, under, back, colors, colors_under, groups, up, low,
+			video.sprites[0][video.shown_sprites][y], backdrop,
+			direct_color(palette_color(0, back, backdrop) & 0x7fff) };
+		if (packed_565)
+		{
+			uint16_t *out16 = (uint16_t *)packed_output + 320 * y;
+			if (frame_double) swapped_row16(&row, out16, 2);
+			else swapped_row16(&row, out16, 1);
+		}
+		else
+		{
+			uint8_t *out8 = (uint8_t *)packed_output + 320 * y;
+			if (frame_double) swapped_row8(&row, out8, 2);
+			else swapped_row8(&row, out8, 1);
+		}
+		if (frame_double) double_direct_row(y);
+	}
+}
+
 /* Draw the common single-screen road scene directly into the packed output.
    Overlay rows, clipping, blending and sprite flips use the general mixer. */
 static bool draw_direct(mixing *setup, int drawn)
@@ -3524,7 +3703,7 @@ static bool draw_direct(mixing *setup, int drawn)
 	const mix_layer *sky = layers[LAYER_NBG0];
 	const mix_layer *road = layers[LAYER_NBG2];
 	const mix_layer *back = layers[LAYER_BACKDROP];
-	if (!sky || !road || road->priority <= sky->priority)
+	if (!sky || !road || (road->priority <= sky->priority && !menu_direct))
 		return false;
 	/* plain, or a fade: no blending, and one colour offset for the scenery, the road, the backdrop and
 	   every sprite group (the general mixer's arithmetic, by direct_color's tables) */
@@ -3550,6 +3729,16 @@ static bool draw_direct(mixing *setup, int drawn)
 #ifdef S32_VIDEO_CHECK
 		video_check_faded++;
 #endif
+	}
+	if (road->priority < sky->priority)
+	{
+		draw_swapped(setup, sky, road, back, layers[LAYER_TEXT], layers[LAYER_BITMAP]);
+		direct_fade = NULL;
+#ifdef S32_VIDEO_CHECK
+		video_check_direct++;
+		video_check_swapped++;
+#endif
+		return true;
 	}
 	for (int y = 0; y < HEIGHT; y++)
 		if ((layers[LAYER_TEXT] && !video.layers[LAYER_TEXT].empty[y]) ||

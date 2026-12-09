@@ -49,18 +49,27 @@ static void shown(void)
 	memcpy(before, video_check_paths, sizeof before);
 	const unsigned long faded_before = video_check_faded;
 #endif
-	requested_double = false;
-	s32_video_draw_frame();
+	/* DOUBLE_ONLY=1 or 2: draw each frame at 1x1 only, or at 2x2 only (the other's hash is of zeros), so
+	   that what the renderer keeps from one frame to the next is used as in the game */
+	const char *only = getenv("DOUBLE_ONLY");
+	memset(single, 0, bytes);
+	memset(doubled, 0, doubled_bytes);
+	if (!only || *only != '2')
+	{
+		requested_double = false;
+		s32_video_draw_frame();
+		memcpy(single, output, bytes);
+	}
 #ifdef HAVE_DIRECT_COUNT
 	for (int i = 0; i < 24; i++) single_paths[i] += video_check_paths[i] - before[i];
-#endif
-	memcpy(single, output, bytes);
-#ifdef HAVE_DIRECT_COUNT
 	const unsigned long direct_before = video_check_direct;
 #endif
-	requested_double = true;
-	s32_video_draw_frame();
-	memcpy(doubled, output, doubled_bytes);
+	if (!only || *only != '1')
+	{
+		requested_double = true;
+		s32_video_draw_frame();
+		memcpy(doubled, output, doubled_bytes);
+	}
 	fprintf(hashes, "%lu %016" PRIx64 " %016" PRIx64, frames, hash_of(single, bytes), hash_of(doubled, doubled_bytes));
 #ifdef HAVE_DIRECT_COUNT
 	if (video_check_faded != faded_before) fputs(" faded", hashes);    /* (the direct path drew a fade) */
@@ -88,7 +97,7 @@ static void shown(void)
 		if (dump) { fwrite(doubled, 1, doubled_bytes, dump); fclose(dump); }
 	}
 #ifdef HAVE_DIRECT_COUNT
-	if (video_check_direct != direct_before && frame_double)
+	if (video_check_direct != direct_before && frame_double && !only)
 	{
 		for (int y = 0; y < 224; y += 2)
 			for (int x = 0; x < 320; x += 2)
@@ -128,6 +137,10 @@ int main(int argc, char **argv)
 #ifdef HAVE_DIRECT_COUNT
 	if (getenv("DOUBLE_PUMP")) s32_video_pump = no_pump;
 	if (getenv("EXACT_FADES")) s32_video_exact_fades(true);    /* (a fade by the general mixer, as before) */
+#endif
+#ifdef HAVE_SWAPPED
+	if (getenv("MENU_MIXER")) s32_video_menu_direct(false);    /* (menus by the general mixer, as before) */
+	if (getenv("SIMPLE_SPRITES")) s32_video_simple_sprites(true);    /* (every frame, not only racing) */
 #endif
 	if (argc != 5)
 	{
@@ -172,6 +185,9 @@ int main(int argc, char **argv)
 	printf("; %lu 2x2 frames by the direct path (%lu in a fade), %lu of them not the 1x1's pixels", compared,
 		video_check_faded / 2, mismatched);
 	if (mismatched) printf(" (the first at frame %lu)", first_mismatch);
+#endif
+#ifdef HAVE_SWAPPED
+	printf("; %lu draws with the scenery above the road", video_check_swapped);
 #endif
 #ifdef HAVE_DIRECT_COUNT
 	if (getenv("DOUBLE_PATHS"))

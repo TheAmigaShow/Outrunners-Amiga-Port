@@ -666,17 +666,19 @@ static int run_game(int argc, char **argv)
 	char stack_probe;
 	static char data_probe;
 
-	bool pair_scenery = true, eager_sprites = false, exact_fades = false, half = false, live = false, require_pcm22 = false, use_pcm16 = false;
+	bool pair_scenery = true, eager_sprites = false, exact_fades = false, menu_mixer = false, simple_sprites = false, pace_given = false, half = false, live = false, require_pcm22 = false, use_pcm16 = false;
 	int8_t *bank = NULL;
 	while (argc > 1)
 	{
 		const char *option = argv[argc - 1];
 		if (!strcmp(option, "HALF")) half = true;
-		else if (!strcmp(option, "ADAPTIVE")) adaptive_pacing = true;
-		else if (!strcmp(option, "FIXEDPACE")) adaptive_pacing = false;
+		else if (!strcmp(option, "ADAPTIVE")) adaptive_pacing = pace_given = true;
+		else if (!strcmp(option, "FIXEDPACE")) { adaptive_pacing = false; pace_given = true; }
 		else if (!strcmp(option, "FINE")) pair_scenery = false;
 		else if (!strcmp(option, "EAGER")) eager_sprites = true;
 		else if (!strcmp(option, "EXACTFADES")) exact_fades = true;
+		else if (!strcmp(option, "MENUMIXER")) menu_mixer = true;
+		else if (!strcmp(option, "SIMPLESPRITES")) simple_sprites = true;
 		else if (!strcmp(option, "OPENINGTRACE")) trace_opening = audio_stats = true;
 		else if (!strcmp(option, "CHIMETRACE")) trace_chime = audio_stats = true;
 		else if (!strcmp(option, "AUDIOSTATS")) audio_stats = true;
@@ -698,7 +700,7 @@ static int run_game(int argc, char **argv)
 	}
 	if ((require_pcm22 && use_pcm16) || argc > 5 || (argc > 1 && strcmp(argv[1], "AGA") && strcmp(argv[1], "RTG") && strcmp(argv[1], "P96")))
 	{
-		fprintf(stderr, "Usage: OutRunners [AGA|RTG|P96] [assets-directory [benchmark-script [first-frame]]] [HALF] [FINE] [EAGER] [EXACTFADES] [ADAPTIVE|FIXEDPACE] [LIVE] [PCM22|PCM16] [AUDIOSTATS] [CHIMETRACE] [OPENINGTRACE] [FXGUARD] [MENU30|FIXEDMENU] [FX512] [AGC] [TICKSOUND]\nDisplay check: OutRunners AGATEST or P96TEST\n");
+		fprintf(stderr, "Usage: OutRunners [AGA|RTG|P96] [assets-directory [benchmark-script [first-frame]]] [HALF] [FINE] [EAGER] [EXACTFADES] [MENUMIXER] [SIMPLESPRITES] [ADAPTIVE|FIXEDPACE] [LIVE] [PCM22|PCM16] [AUDIOSTATS] [CHIMETRACE] [OPENINGTRACE] [FXGUARD] [MENU30|FIXEDMENU] [FX512] [AGC] [TICKSOUND]\nDisplay check: OutRunners AGATEST or P96TEST\n");
 		return 1;
 	}
 	if (argc > 1 && !strcmp(argv[1], "RTG")) display = AMIGA_RTG;
@@ -812,8 +814,13 @@ static int run_game(int argc, char **argv)
 		s32_video_pair_scenery_rows(pair_scenery);
 		s32_video_defer_sprites(!eager_sprites);
 		s32_video_exact_fades(exact_fades);
+		s32_video_menu_direct(!menu_mixer);
+		s32_video_simple_sprites(simple_sprites);    /* (SIMPLESPRITES: with the road above the scenery, as while racing) */
 		s32_video_show_screens(1);
 		amiga_display_target(half);
+		/* ADAPTIVE is the pacing of the real-time sound clock unless FIXEDPACE says otherwise */
+		if (!pace_given && streaming > 0 && !tick_sound && !benchmark_script && !trace_opening)
+			adaptive_pacing = true;
 		if (benchmark_script)
 		{
 			s32_board.frame_shown = NULL;

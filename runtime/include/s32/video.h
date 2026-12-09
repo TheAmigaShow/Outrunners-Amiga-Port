@@ -63,6 +63,16 @@ void s32_video_defer_sprites(bool enabled);
    default) keeps it on the direct path, which then fades its own reduced-detail scenery too */
 void s32_video_exact_fades(bool exact);
 
+/* Amiga renderer: the direct path also draws screens whose scenery layer is above the road layer (car
+   select, the route map), the same pixels as the general mixer (true, the default); false leaves them to
+   the general mixer, as before (a comparison) */
+void s32_video_menu_direct(bool enabled);
+
+/* Amiga renderer: draw every large sprite drawn without a colour table as the scenery filter's are
+   (alternate source rows and columns): a small loss of sprite detail for speed, while the road layer is mixed above the scenery
+   layer (as while racing; not in menus that have them the other way round). SIMPLESPRITES turns it on. */
+void s32_video_simple_sprites(bool enabled);
+
 /* The same from the chips' images, for the tools that read the ROM set (the reference, the scaffold): the
    tile ROM (16x16 tiles, 128 bytes each) and the sprite ROMs (32-bit words, big endian), as game/data.h
    holds them; the video takes the tiles' pens out of the image and reads the sprites' words in it */
