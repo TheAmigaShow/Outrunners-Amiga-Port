@@ -23,7 +23,7 @@ static bool rgb565;
 static uint8_t output[320 * 224 * 2 + 64], single[320 * 224 * 2], doubled[320 * 224 * 2], expected[320 * 224 * 2];
 static FILE *hashes;
 #ifdef HAVE_DIRECT_COUNT
-static unsigned long long single_paths[24];
+static unsigned long long single_paths[32];
 #endif
 static unsigned long frames, compared, mismatched, first_mismatch = ~0ul;
 
@@ -45,7 +45,7 @@ static void shown(void)
 	const size_t doubled_bytes = rgb565 ? bytes : 160 * 112;
 
 #ifdef HAVE_DIRECT_COUNT
-	unsigned long before[24];
+	unsigned long before[32];
 	memcpy(before, video_check_paths, sizeof before);
 	const unsigned long faded_before = video_check_faded;
 #endif
@@ -61,7 +61,7 @@ static void shown(void)
 		memcpy(single, output, bytes);
 	}
 #ifdef HAVE_DIRECT_COUNT
-	for (int i = 0; i < 24; i++) single_paths[i] += video_check_paths[i] - before[i];
+	for (int i = 0; i < 32; i++) single_paths[i] += video_check_paths[i] - before[i];
 	const unsigned long direct_before = video_check_direct;
 #endif
 	if (!only || *only != '1')
@@ -146,7 +146,8 @@ int main(int argc, char **argv)
 	if (getenv("NO_FRAME_STATE")) program_frame_state = 0;    /* (as the Amiga runs: no copy of the variables each frame) */
 #endif
 #ifdef HAVE_OLD_ROWS
-	if (getenv("OLD_ROWS")) old_rows = true;    /* (OLDROWS: the rows as PROF12 drew them) */
+	if (getenv("OLD_ROWS")) old_rows = true;
+	if (getenv("OLD_SKY")) old_sky = true;    /* (OLDSKY: the scenery from its tiles every time) */    /* (OLDROWS: the rows as PROF12 drew them) */
 #endif
 	if (argc != 5)
 	{
@@ -197,7 +198,7 @@ int main(int argc, char **argv)
 #endif
 #ifdef HAVE_DIRECT_COUNT
 	if (getenv("DOUBLE_PATHS"))
-		for (int i = 0; i < 24; i++) if (single_paths[i]) printf("\npath %d: %llu pixels, %.1f a frame", i, single_paths[i], (double)single_paths[i] / frames);
+		for (int i = 0; i < 32; i++) if (single_paths[i]) printf("\npath %d: %llu pixels, %.1f a frame", i, single_paths[i], (double)single_paths[i] / frames);
 #endif
 	putchar('\n');
 	return mismatched != 0;

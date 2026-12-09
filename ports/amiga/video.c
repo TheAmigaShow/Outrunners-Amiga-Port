@@ -66,6 +66,14 @@ void amiga_video_use_c_mixer(bool enabled)
    road tile by road tile (PROF12 and before), in place of PROF13's: an empty text row left as it is when
    it is already all pen 0, and the scenery under a run of the road's see-through tiles drawn as one span */
 static bool old_rows = false;
+/* OLDSKY: the scenery drawn from its tiles wherever the road shows it (PROF14 and before), in place of
+   PROF15's lines of it kept in colour from frame to frame (sky_line) */
+static bool old_sky = false;
+
+void amiga_video_use_old_sky(bool enabled)
+{
+	old_sky = enabled;
+}
 
 void amiga_video_use_old_rows(bool enabled)
 {
@@ -82,11 +90,11 @@ bool amiga_video_c_mixer(void)
 }
 
 #ifdef S32_VIDEO_CHECK
-static unsigned long video_check_paths[28];    /* (tests: pixels each drawing path wrote) */
+static unsigned long video_check_paths[32];    /* (tests: pixels each drawing path wrote) */
 #define VCOUNT(i, n) (video_check_paths[i] += (n))
 #elif defined(ORUNNERS_PROFILE)
 /* (MIXBENCH: the same counts, for one frame drawn while bench_counting is on) */
-static unsigned long bench_paths[28];
+static unsigned long bench_paths[32];
 static bool bench_counting;
 #define VCOUNT(i, n) (bench_counting ? (void)(bench_paths[i] += (n)) : (void)0)
 void s32_video_bench_count(bool enabled)
@@ -3344,6 +3352,114 @@ static void sky_tiles(color_groups *groups, const zoomed_row *row, const mix_lay
 	}
 }
 
+/* ---- the scenery's lines kept in colour (PROF15): at native scale, left to right, sky_tiles' pixels
+   are a source line's, from its column on. Each of the 256 source lines keeps its 1024 columns in colour
+   for the pages, bank and backdrop colour it was made with, and with each of its 64 cells the map word and
+   the colour group's version it was made from. A use checks only the cells it shows: the map word read
+   again, and the group's 15 colours made again once a frame and compared with those it had (a fade or a
+   palette write gives a new version); a cell that differs is made again from its tile. Then the pixels
+   are a copy. The pixels are sky_tiles'. ---- */
+typedef struct sky_line
+{
+	int pages[2], bank, line;
+	unsigned background;
+	uint64_t made;            /* (the cells made) */
+	uint16_t words[64];
+	uint32_t versions[64];
+	uint16_t rgb[1024];
+} sky_line;
+
+static sky_line sky_lines[256];
+static uint16_t sky_group_rgb[512][16];
+static uint32_t sky_group_version[512];
+static uint32_t sky_group_frame[512];
+static uint32_t sky_frame;    /* (draw_dense_road's frames, from 1) */
+
+static unsigned sky_group(const mix_layer *sky, unsigned group)
+{
+	if (sky_group_frame[group] != sky_frame)
+	{
+		uint16_t rgb[16];
+		rgb[0] = 0;
+		for (unsigned pen = 1; pen < 16; pen++)
+			rgb[pen] = (uint16_t)direct_color(palette_color(0, sky, (int)((group << 4) | pen)) & 0x7fff);
+		if (memcmp(rgb, sky_group_rgb[group], sizeof rgb))
+		{
+			memcpy(sky_group_rgb[group], rgb, sizeof rgb);
+			sky_group_version[group]++;
+		}
+		sky_group_frame[group] = sky_frame;
+	}
+	return sky_group_version[group];
+}
+
+static void sky_cached(color_groups *groups, const zoomed_row *row, const mix_layer *sky,
+	unsigned background, int x, int end, uint16_t *out)
+{
+	if (row->x_step != (1u << 20))
+	{
+		sky_tiles(groups, row, sky, background, x, end, out);
+		return;
+	}
+	sky_line *cached = &sky_lines[row->line & 255];
+	if (cached->pages[0] != row->pages[0] || cached->pages[1] != row->pages[1] || cached->bank != row->bank
+		|| cached->line != row->line || cached->background != background)
+	{
+		cached->pages[0] = row->pages[0];
+		cached->pages[1] = row->pages[1];
+		cached->bank = row->bank;
+		cached->line = row->line;
+		cached->background = background;
+		cached->made = 0;
+	}
+	const unsigned first = (row->x_start >> 20) + (unsigned)(x - video.visible.left - video.side);
+	const unsigned last = first + (unsigned)(end - x) - 1;
+	VCOUNT(28, end - x);
+	for (unsigned column = first & ~15u; column - (first & ~15u) <= last - (first & ~15u); column += 16)
+	{
+		const unsigned index = (column >> 4) & 63;
+		const unsigned page = row->pages[(column >> 9) & 1];
+		const unsigned cell = video_word((page << 9) | ((row->line >> 4) << 5) | ((column >> 4) & 31));
+		const unsigned version = sky_group(sky, (cell & 0x1ff0) >> 4);
+		if ((cached->made >> index & 1) && cached->words[index] == cell && cached->versions[index] == version)
+			continue;
+		VCOUNT(29, 1);
+		uint16_t *pixels = cached->rgb + index * 16;
+		const unsigned tile = tile_index(((unsigned)row->bank << 13) | (cell & 0x1fff));
+		const uint8_t *pens = video.graphics.tile_pens[tile];
+		if (pens)
+		{
+			uint16_t colors[16];
+			memcpy(colors, sky_group_rgb[(cell & 0x1ff0) >> 4], sizeof colors);
+			colors[0] = (uint16_t)background;
+			const unsigned line = (row->line & 15) ^ ((cell & 0x8000) ? 15 : 0);
+			const bool flip = (cell & 0x4000) != 0;
+			tile_map(pixels, pens + line * 16 + (flip ? 15 : 0), flip ? -1 : 1, 16, colors);
+		}
+		else fill_rgb(pixels, background, 16);
+		cached->words[index] = (uint16_t)cell;
+		cached->versions[index] = version;
+		cached->made |= UINT64_C(1) << index;
+	}
+	const unsigned from = first & 1023;
+	int n = end - x;
+	if ((int)(1024 - from) < n)
+	{
+		memcpy(out + x, cached->rgb + from, (1024 - from) * sizeof(*out));
+		x += 1024 - from;
+		n -= 1024 - from;
+		memcpy(out + x, cached->rgb, (size_t)n * sizeof(*out));
+	}
+	else memcpy(out + x, cached->rgb + from, (size_t)n * sizeof(*out));
+}
+
+static inline void sky_span(color_groups *groups, const zoomed_row *row, const mix_layer *sky,
+	unsigned background, int x, int end, uint16_t *out)
+{
+	if (old_sky) sky_tiles(groups, row, sky, background, x, end, out);
+	else sky_cached(groups, row, sky, background, x, end, out);
+}
+
 /* A sprite-free stretch of a row over shaded or native-scale scenery, from i to end, tile by tile:
    a solid road row is mapped straight to its colours; otherwise the scenery (or the sky band's
    shade) goes down first and the road's own pixels over it. The pixels are direct_pixel's. */
@@ -3370,19 +3486,19 @@ static void road_tiles(color_groups *groups, const mix_layer *road, const mix_la
 		if (!solid)
 		{
 			if (shade) fill_rgb(out + i, shade->normal, n);
-			else if (old_rows) sky_tiles(groups + 1, sky_row, sky, background, i, i + n, out);
+			else if (old_rows) sky_span(groups + 1, sky_row, sky, background, i, i + n, out);
 			else if (scenery < 0) scenery = i;
 		}
 		else if (scenery >= 0)
 		{
-			sky_tiles(groups + 1, sky_row, sky, background, scenery, i, out);
+			sky_span(groups + 1, sky_row, sky, background, scenery, i, out);
 			scenery = -1;
 		}
 		if (pixels && !(rows & (0x10000u << line)))
 		{
 			if (scenery >= 0)
 			{
-				sky_tiles(groups + 1, sky_row, sky, background, scenery, i + n, out);
+				sky_span(groups + 1, sky_row, sky, background, scenery, i + n, out);
 				scenery = -1;
 			}
 			const uint16_t *colors = group_colors(groups, road, cell);
@@ -3394,7 +3510,7 @@ static void road_tiles(color_groups *groups, const mix_layer *road, const mix_la
 		col += n * row->x_step;
 	}
 	if (scenery >= 0)
-		sky_tiles(groups + 1, sky_row, sky, background, scenery, end, out);
+		sky_span(groups + 1, sky_row, sky, background, scenery, end, out);
 }
 
 static void direct_spans(road_strip *strips, sky_strip *skies, sprite_color *colors, color_groups *groups, const mixing *setup,
@@ -3562,6 +3678,7 @@ static void draw_dense_road(const mixing *setup, const mix_layer *road, const mi
 		bench_road_rows = 0;
 		bench_dense_frames++;
 	}
+	sky_frame++;
 	bool in_sky = scenery_filter != NULL;
 	for (int y = 0; y < HEIGHT; y++)
 	{

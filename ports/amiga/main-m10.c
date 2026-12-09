@@ -215,8 +215,9 @@ static void run_mix_bench(void)
 		printf("MIXBENCH rows: the frame was not drawn by the dense road path\n");
 	printf("MIXBENCH paths (pixels): road tiles %lu, of them scenery spans %lu in %lu calls; road strips opaque %lu,"
 		" clear %lu, over scenery %lu; pairs road %lu, sky shade %lu, sky %lu, per pixel %lu; sprite runs %lu;"
-		" rows shaded %lu, native scale %lu\n", paths[9], paths[25], paths[24], paths[4], paths[5], paths[8],
-		paths[0], paths[1], paths[2], paths[3], paths[6], paths[26], paths[27]);
+		" rows shaded %lu, native scale %lu; scenery from its kept lines %lu, cells made again %lu\n", paths[9],
+		paths[25], paths[24], paths[4], paths[5], paths[8], paths[0], paths[1], paths[2], paths[3], paths[6],
+		paths[26], paths[27], paths[28], paths[29]);
 }
 #endif
 
@@ -739,6 +740,7 @@ static int run_game(int argc, char **argv)
 		else if (!strcmp(option, "OLDZ80")) old_z80 = true;
 		else if (!strcmp(option, "OLDPCM")) old_pcm = true;
 		else if (!strcmp(option, "OLDROWS")) amiga_video_use_old_rows(true);
+		else if (!strcmp(option, "OLDSKY")) amiga_video_use_old_sky(true);
 		else if (!strcmp(option, "MIXBENCH")) mix_bench = true;
 		else if (!strcmp(option, "OPENINGTRACE")) trace_opening = audio_stats = true;
 		else if (!strcmp(option, "CHIMETRACE")) trace_chime = audio_stats = true;
@@ -761,7 +763,7 @@ static int run_game(int argc, char **argv)
 	}
 	if ((require_pcm22 && use_pcm16) || argc > 5 || (argc > 1 && strcmp(argv[1], "AGA") && strcmp(argv[1], "RTG") && strcmp(argv[1], "P96")))
 	{
-		fprintf(stderr, "Usage: OutRunners [AGA|RTG|P96] [assets-directory [benchmark-script [first-frame]]] [HALF] [FINE] [EAGER] [EXACTFADES] [MENUMIXER] [SIMPLESPRITES] [FRAMESTATE] [OLDZ80] [OLDPCM] [OLDROWS] [MIXBENCH] [ADAPTIVE|FIXEDPACE] [LIVE] [PCM22|PCM16] [AUDIOSTATS] [CHIMETRACE] [OPENINGTRACE] [FXGUARD] [MENU30|FIXEDMENU] [FX512] [AGC] [TICKSOUND]\nDisplay check: OutRunners AGATEST or P96TEST\n");
+		fprintf(stderr, "Usage: OutRunners [AGA|RTG|P96] [assets-directory [benchmark-script [first-frame]]] [HALF] [FINE] [EAGER] [EXACTFADES] [MENUMIXER] [SIMPLESPRITES] [FRAMESTATE] [OLDZ80] [OLDPCM] [OLDROWS] [OLDSKY] [MIXBENCH] [ADAPTIVE|FIXEDPACE] [LIVE] [PCM22|PCM16] [AUDIOSTATS] [CHIMETRACE] [OPENINGTRACE] [FXGUARD] [MENU30|FIXEDMENU] [FX512] [AGC] [TICKSOUND]\nDisplay check: OutRunners AGATEST or P96TEST\n");
 		return 1;
 	}
 	if (argc > 1 && !strcmp(argv[1], "RTG")) display = AMIGA_RTG;
