@@ -62,6 +62,16 @@ void amiga_video_use_c_mixer(bool enabled)
 	mixer_c = enabled;
 }
 
+/* OLDROWS: the text layer's empty rows written again every frame, and the scenery under the road drawn
+   road tile by road tile (PROF12 and before), in place of PROF13's: an empty text row left as it is when
+   it is already all pen 0, and the scenery under a run of the road's see-through tiles drawn as one span */
+static bool old_rows = false;
+
+void amiga_video_use_old_rows(bool enabled)
+{
+	old_rows = enabled;
+}
+
 bool amiga_video_c_mixer(void)
 {
 #ifdef SPRITE_RUN_ASM
@@ -1014,6 +1024,10 @@ static void draw_text_rows(void *context, int first, int last)
 	layer *text = &video.layers[LAYER_TEXT];
 	const int left = video.side;
 	const int right = left + (video.side ? 320 : video.visible.right + 1);
+	const int width = video.visible.right + 1;
+	/* (the pixels from 0 that each row holds as pen 0 since draw_text wrote it empty: only draw_text writes
+	   them, so an empty row there need not be written again) */
+	static int16_t blank[HEIGHT];
 
 	for (int y = first; y <= last; y++)
 	{
@@ -1021,8 +1035,9 @@ static void draw_text_rows(void *context, int first, int last)
 		const uint32_t cells = page + (uint32_t)(sy >> 3) * 64;
 		const uint32_t glyph_row = bank + (uint32_t)(sy & 7) * 2;
 		bool empty = true;
+		const bool written = !old_rows && blank[y] >= width;
 
-		if (left)
+		if (left && !written)
 		{
 			memset(text->pixels[y], 0, left * sizeof(uint16_t));
 			memset(&text->pixels[y][right], 0, (video.visible.right + 1 - right) * sizeof(uint16_t));
@@ -1036,9 +1051,11 @@ static void draw_text_rows(void *context, int first, int last)
 			uint16_t *dst = &text->pixels[y][x];
 			if (!pens)
 			{
-				memset(dst, 0, 8 * sizeof(*dst));
+				if (!written) memset(dst, 0, 8 * sizeof(*dst));
 				continue;
 			}
+			if (empty && written)    /* (the row so far is pen 0 already) */
+				blank[y] = 0;
 			empty = false;
 			const uint16_t base = (cell >> 9) << 4;
 			/* Low byte first in each board word, high nibble first in each byte. */
@@ -1050,6 +1067,7 @@ static void draw_text_rows(void *context, int first, int last)
 			}
 		}
 		text->empty[y] = empty;
+		blank[y] = (int16_t)(empty ? (written ? blank[y] : width) : 0);
 	}
 }
 
@@ -3319,6 +3337,7 @@ static void road_tiles(color_groups *groups, const mix_layer *road, const mix_la
 {
 	VCOUNT(9, end - i);
 	unsigned col = row->x_start + row->x_step * (i - video.visible.left - video.side);
+	int scenery = -1;    /* (where the scenery not yet drawn under the road's see-through tiles starts) */
 	while (i < end)
 	{
 		const int at = row->x_step > 0 ? col & 15 : 15 - (int)(col & 15);
@@ -3335,10 +3354,21 @@ static void road_tiles(color_groups *groups, const mix_layer *road, const mix_la
 		if (!solid)
 		{
 			if (shade) fill_rgb(out + i, shade->normal, n);
-			else sky_tiles(groups + 1, sky_row, sky, background, i, i + n, out);
+			else if (old_rows) sky_tiles(groups + 1, sky_row, sky, background, i, i + n, out);
+			else if (scenery < 0) scenery = i;
+		}
+		else if (scenery >= 0)
+		{
+			sky_tiles(groups + 1, sky_row, sky, background, scenery, i, out);
+			scenery = -1;
 		}
 		if (pixels && !(rows & (0x10000u << line)))
 		{
+			if (scenery >= 0)
+			{
+				sky_tiles(groups + 1, sky_row, sky, background, scenery, i + n, out);
+				scenery = -1;
+			}
 			const uint16_t *colors = group_colors(groups, road, cell);
 			const uint8_t *p = pixels + line * 16 + (flip ? 15 - at : at);
 			if (solid) tile_map(out + i, p, flip ? -1 : 1, n, colors);
@@ -3347,6 +3377,8 @@ static void road_tiles(color_groups *groups, const mix_layer *road, const mix_la
 		i += n;
 		col += n * row->x_step;
 	}
+	if (scenery >= 0)
+		sky_tiles(groups + 1, sky_row, sky, background, scenery, end, out);
 }
 
 static void direct_spans(road_strip *strips, sky_strip *skies, sprite_color *colors, color_groups *groups, const mixing *setup,

@@ -145,6 +145,9 @@ int main(int argc, char **argv)
 #ifdef HAVE_FRAME_STATE
 	if (getenv("NO_FRAME_STATE")) program_frame_state = 0;    /* (as the Amiga runs: no copy of the variables each frame) */
 #endif
+#ifdef HAVE_OLD_ROWS
+	if (getenv("OLD_ROWS")) old_rows = true;    /* (OLDROWS: the rows as PROF12 drew them) */
+#endif
 	if (argc != 5)
 	{
 		fputs("Usage: double_check ASSETS SCRIPT 565|332 HASHES-FILE\n", stderr);

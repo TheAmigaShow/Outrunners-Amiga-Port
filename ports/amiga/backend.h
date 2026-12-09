@@ -16,6 +16,7 @@ const char *amiga_display_test(void);
 void amiga_display_target(bool half);
 void amiga_video_request_double(bool enabled);
 void amiga_video_use_c_mixer(bool enabled);
+void amiga_video_use_old_rows(bool enabled);
 bool amiga_video_c_mixer(void);
 bool amiga_video_frame_double(void);
 void amiga_display_close(void);
