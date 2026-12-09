@@ -63,19 +63,24 @@ static struct
 /* The Z80's time. A block only moves it on, unless the block has more to see to: a YM3438 timer due by
    its start (from sound_next_timer_z80 on), an interrupt it may take, or the EI that ended the block
    before; then z80_block_events does it all, by the rules at the top */
-static struct
-{
-	uint64_t clock;            /* where the next block starts, Z80 cycles */
-	uint64_t block_clock;      /* where the last one started: the time of its reads and writes */
-	uint32_t refresh;          /* opcode fetches so far */
-	uint32_t block_refresh;    /* ... when the block started */
-	bool attention;            /* an interrupt may be taken (IFF1 and the line), or EI ended the block before */
-} sound_z80;
+struct sound_z80_clock sound_z80;    /* (sound/support.h: z80_block's usual case reads it where it is called) */
+bool sound_z80_call;    /* sound_z80_calls */
 
 /* whether the next block has more to see to than its time (z80_block) */
+static bool events_due(void)
+{
+	return (z80.interrupts && z80.line) || z80.after_ei;
+}
+
 static void attend(void)
 {
-	sound_z80.attention = (z80.interrupts && z80.line) || z80.after_ei;
+	sound_z80.attention = events_due() || sound_z80_call;
+}
+
+void sound_z80_calls(bool always)
+{
+	sound_z80_call = always;
+	attend();
 }
 
 /* sound_next_timer_z80: the first Z80 cycle whose board time is sound_next_timer or later, from the
@@ -142,12 +147,11 @@ uint64_t sound_profile_z80_clock(void)
 }
 #endif
 
-void z80_block(int cycles, int fetches)
+/* (the call z80_block makes when it sees 'attention' or a timer due; with sound_z80_calls every block's,
+   as before the usual case moved to the header) */
+void z80_block_call(int cycles, int fetches)
 {
-#ifdef ORUNNERS_PROFILE
-	sound_profile_blocks++;
-#endif
-	if (sound_z80.attention || sound_z80.clock >= sound_next_timer_z80)
+	if (events_due() || sound_z80.clock >= sound_next_timer_z80)
 	{
 		z80_block_events(cycles, fetches);
 		return;

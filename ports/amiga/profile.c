@@ -73,6 +73,17 @@ static uint32_t clock_now(void)
 	return value.ev_lo;
 }
 
+/* (MIXBENCH: the clock and its rate) */
+uint32_t amiga_profile_clock(void)
+{
+	return clock_now();
+}
+
+double amiga_profile_clock_hz(void)
+{
+	return (double)clock_hz;
+}
+
 static void charge(void)
 {
 	const uint32_t now = clock_now(), audio = audio_spent;

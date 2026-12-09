@@ -3003,6 +3003,27 @@ static const sky_strip *sky_strip_at(sky_strip *strips, const zoomed_row *row, u
 	return strip;
 }
 
+/* MIXBENCH: the sprites' rows of the direct path, or a row of none (s32_video_bench_no_sprites) */
+static bool bench_no_sprites;
+static uint16_t bench_empty_row[322];
+
+void s32_video_bench_no_sprites(bool enabled)
+{
+	if (enabled && bench_empty_row[0] != 0xffff)
+		for (int x = 0; x < 322; x++) bench_empty_row[x] = 0xffff;
+	bench_no_sprites = enabled;
+}
+
+void s32_video_bench_clear(void)
+{
+	if (packed_output) memset(packed_output, 0, 320 * HEIGHT * (packed_565 ? 2 : 1));
+}
+
+static inline const uint16_t *direct_sprites(int y)
+{
+	return bench_no_sprites ? bench_empty_row : video.sprites[0][video.shown_sprites][y];
+}
+
 /* Specialise the two inner loops so illustrated backgrounds incur no extra
    gradient checks per pixel. */
 #if defined(__GNUC__)
@@ -3012,7 +3033,7 @@ static inline void draw_direct_row(const mixing *setup,
 	const mix_layer *road, const mix_layer *sky, const mix_layer *back, const zoomed_row *sky_row,
 	int y, int start, int end, const uint16_t *road_pens, int backdrop, const sky_shade *shade, sky_strip *sky_strips)
 {
-	const uint16_t *sprites = video.sprites[0][video.shown_sprites][y];
+	const uint16_t *sprites = direct_sprites(y);
 	uint8_t *out8 = (uint8_t *)packed_output + 320 * y;
 	const unsigned background = direct_color(palette_color(0, back, backdrop) & 0x7fff);
 	uint16_t *out16 = packed_565 ? (uint16_t *)packed_output + 320 * y : NULL;
@@ -3318,7 +3339,7 @@ static void direct_spans(road_strip *strips, sky_strip *skies, sprite_color *col
 	const scrolled_row *row, int y, int backdrop, const sky_shade *shade, bool native_scale)
 {
 	uint16_t pens[320];
-	const uint16_t *sprites = video.sprites[0][video.shown_sprites][y];
+	const uint16_t *sprites = direct_sprites(y);
 	uint16_t *out16 = packed_565 ? (uint16_t *)packed_output + 320 * y : NULL;
 	uint8_t *out8 = (uint8_t *)packed_output + 320 * y;
 	int x = 0;

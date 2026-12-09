@@ -57,6 +57,8 @@ void amiga_audio_close(void);
 #ifdef ORUNNERS_PROFILE
 /* the profiling build (profile.c) */
 uint32_t amiga_profile_audio_start(void);
+uint32_t amiga_profile_clock(void);    /* (MIXBENCH) */
+double amiga_profile_clock_hz(void);
 void amiga_profile_audio_end(uint32_t start);
 void amiga_profile_start(void);
 void amiga_profile_tick(bool drawn, bool presented, bool doubled, bool half, unsigned scene);

@@ -170,6 +170,33 @@ static bool skip_race_draw(enum audio_scene scene, bool can_skip)
 
 /* At VBlank, before controls and simulation advance. Sprite updates keep their
    normal cadence because the emulated board swaps and erases its own buffers. */
+/* MIXBENCH (the profiling build): at the 200th, 400th and 600th frame drawn while driving, the frame is
+   drawn four times as it is, four times as if no sprite were shown, and the output cleared four times,
+   with the sound not moved on meanwhile (a short gap may be heard), each timed; the frame is then drawn
+   once more as usual to be shown. Where the mixer's time goes, sprites or road and scenery, and the
+   memory's speed. */
+static bool mix_bench;
+#ifdef ORUNNERS_PROFILE
+static void run_mix_bench(void)
+{
+	void (*pump)(void) = s32_video_pump;
+	const double ms = 1000.0 / amiga_profile_clock_hz();
+	s32_video_pump = NULL;
+	const uint32_t t0 = amiga_profile_clock();
+	for (int i = 0; i < 4; i++) s32_video_draw_frame();
+	const uint32_t t1 = amiga_profile_clock();
+	s32_video_bench_no_sprites(true);
+	for (int i = 0; i < 4; i++) s32_video_draw_frame();
+	s32_video_bench_no_sprites(false);
+	const uint32_t t2 = amiga_profile_clock();
+	for (int i = 0; i < 4; i++) s32_video_bench_clear();
+	const uint32_t t3 = amiga_profile_clock();
+	s32_video_pump = pump;
+	printf("MIXBENCH: a frame drawn %.2f ms, without its sprites %.2f ms, the output cleared %.2f ms\n",
+		(t1 - t0) * ms / 4, (t2 - t1) * ms / 4, (t3 - t2) * ms / 4);
+}
+#endif
+
 static void draw_game_frame(void)
 {
 	const bool was_menu = menu_frame;
@@ -229,6 +256,11 @@ static void draw_game_frame(void)
 	}
 	consecutive_skips = 0;
 	if (menu_frame) ++menu_draws;
+#ifdef ORUNNERS_PROFILE
+	static unsigned bench_draws;
+	if (mix_bench && scene == DRIVING && (++bench_draws == 200 || bench_draws == 400 || bench_draws == 600))
+		run_mix_bench();
+#endif
 	s32_video_draw_frame();
 }
 
@@ -667,7 +699,7 @@ static int run_game(int argc, char **argv)
 	char stack_probe;
 	static char data_probe;
 
-	bool pair_scenery = true, eager_sprites = false, exact_fades = false, menu_mixer = false, simple_sprites = false, frame_state = false, pace_given = false, half = false, live = false, require_pcm22 = false, use_pcm16 = false;
+	bool pair_scenery = true, eager_sprites = false, exact_fades = false, menu_mixer = false, simple_sprites = false, frame_state = false, old_z80 = false, old_pcm = false, pace_given = false, half = false, live = false, require_pcm22 = false, use_pcm16 = false;
 	int8_t *bank = NULL;
 	while (argc > 1)
 	{
@@ -681,6 +713,9 @@ static int run_game(int argc, char **argv)
 		else if (!strcmp(option, "MENUMIXER")) menu_mixer = true;
 		else if (!strcmp(option, "SIMPLESPRITES")) simple_sprites = true;
 		else if (!strcmp(option, "FRAMESTATE")) frame_state = true;
+		else if (!strcmp(option, "OLDZ80")) old_z80 = true;
+		else if (!strcmp(option, "OLDPCM")) old_pcm = true;
+		else if (!strcmp(option, "MIXBENCH")) mix_bench = true;
 		else if (!strcmp(option, "OPENINGTRACE")) trace_opening = audio_stats = true;
 		else if (!strcmp(option, "CHIMETRACE")) trace_chime = audio_stats = true;
 		else if (!strcmp(option, "AUDIOSTATS")) audio_stats = true;
@@ -702,7 +737,7 @@ static int run_game(int argc, char **argv)
 	}
 	if ((require_pcm22 && use_pcm16) || argc > 5 || (argc > 1 && strcmp(argv[1], "AGA") && strcmp(argv[1], "RTG") && strcmp(argv[1], "P96")))
 	{
-		fprintf(stderr, "Usage: OutRunners [AGA|RTG|P96] [assets-directory [benchmark-script [first-frame]]] [HALF] [FINE] [EAGER] [EXACTFADES] [MENUMIXER] [SIMPLESPRITES] [FRAMESTATE] [ADAPTIVE|FIXEDPACE] [LIVE] [PCM22|PCM16] [AUDIOSTATS] [CHIMETRACE] [OPENINGTRACE] [FXGUARD] [MENU30|FIXEDMENU] [FX512] [AGC] [TICKSOUND]\nDisplay check: OutRunners AGATEST or P96TEST\n");
+		fprintf(stderr, "Usage: OutRunners [AGA|RTG|P96] [assets-directory [benchmark-script [first-frame]]] [HALF] [FINE] [EAGER] [EXACTFADES] [MENUMIXER] [SIMPLESPRITES] [FRAMESTATE] [OLDZ80] [OLDPCM] [MIXBENCH] [ADAPTIVE|FIXEDPACE] [LIVE] [PCM22|PCM16] [AUDIOSTATS] [CHIMETRACE] [OPENINGTRACE] [FXGUARD] [MENU30|FIXEDMENU] [FX512] [AGC] [TICKSOUND]\nDisplay check: OutRunners AGATEST or P96TEST\n");
 		return 1;
 	}
 	if (argc > 1 && !strcmp(argv[1], "RTG")) display = AMIGA_RTG;
@@ -845,6 +880,8 @@ static int run_game(int argc, char **argv)
 			sound_chips_attach_pcm_playback();
 		if (streaming) sound_chips_mono_effects();
 		sound_cpu_attach();
+		sound_z80_calls(old_z80);    /* (OLDZ80: every block of the sound program calls for its time, as before PROF11) */
+		multipcm_old_loop = old_pcm;    /* (OLDPCM: the MultiPCM's voices through their first loop) */
 #ifdef ORUNNERS_PROFILE
 		sound_program_time = s32_board.time_passes;
 		s32_board.time_passes = profiled_sound_time;

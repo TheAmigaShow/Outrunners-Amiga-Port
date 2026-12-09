@@ -120,6 +120,8 @@ typedef struct multipcm_compact
 	uint32_t phase;
 } multipcm_compact;
 
+extern bool multipcm_old_loop;    /* (port: the voices' first loop, voice_ticks, for all; to compare) */
+
 int multipcm_generate_compact(multipcm *chip, multipcm_compact *compact,
 	int32_t *left, int32_t *right, int native_ticks);
 

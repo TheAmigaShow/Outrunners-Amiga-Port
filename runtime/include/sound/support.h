@@ -85,7 +85,42 @@ void move_block(uint16_t source, uint16_t destination, uint16_t count, bool upwa
 /* A jump through a table to an entry the table does not have: the original would run whatever is there */
 void sound_invalid_jump(uint32_t address);    /* the default of a switch on a jump table's index */
 
-void z80_block(int cycles, int fetches);
+/* The Z80's time (sound_cpu.c). A block only moves it on, unless it has more to see to: a YM3438 timer
+   due by its start (from sound_next_timer_z80 on), an interrupt it may take, or the EI that ended the block
+   before ('attention'); then z80_block_call does it all. (port: the usual case here, where the block is,
+   with no call; sound_z80_calls(true) has every block make the call, as before) */
+struct sound_z80_clock
+{
+	uint64_t clock;            /* where the next block starts, Z80 cycles */
+	uint64_t block_clock;      /* where the last one started: the time of its reads and writes */
+	uint32_t refresh;          /* opcode fetches so far */
+	uint32_t block_refresh;    /* ... when the block started */
+	bool attention;            /* an interrupt may be taken (IFF1 and the line), EI ended the block before, or
+	                              sound_z80_calls */
+};
+extern struct sound_z80_clock sound_z80;
+extern uint64_t sound_next_timer_z80;
+void z80_block_call(int cycles, int fetches);
+void sound_z80_calls(bool always);
+#ifdef ORUNNERS_PROFILE
+extern uint32_t sound_profile_blocks;
+#endif
+
+static inline void z80_block(int cycles, int fetches)
+{
+#ifdef ORUNNERS_PROFILE
+	sound_profile_blocks++;
+#endif
+	if (sound_z80.attention || sound_z80.clock >= sound_next_timer_z80)
+	{
+		z80_block_call(cycles, fetches);
+		return;
+	}
+	sound_z80.block_clock = sound_z80.clock;
+	sound_z80.clock += (uint64_t)cycles;
+	sound_z80.block_refresh = sound_z80.refresh;
+	sound_z80.refresh += (uint32_t)fetches;
+}
 
 void z80_cycles(int cycles);
 

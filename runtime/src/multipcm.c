@@ -509,25 +509,25 @@ static int compact_byte(const multipcm_compact *compact, uint32_t address)
 
 /* The bank stores the even ROM addresses. Interpolate in original address
    units, with the second tap wrapping to the instrument loop at its end. */
-static int compact_sample(const multipcm *chip, const multipcm_compact *compact,
-	const multipcm_voice *voice, uint32_t pos, int fraction)
+static inline int compact_sample_at(const multipcm *chip, const multipcm_compact *compact,
+	uint32_t start, uint32_t loop, uint32_t end, bool reverse, uint32_t pos, int fraction)
 {
-	if (voice->end <= 2 || pos >= voice->end)
-		return (int8_t)chip->read((voice->start + pos) & 0x3fffff) * 256;
-	if (voice->reverse && fraction)
+	if (end <= 2 || pos >= end)
+		return (int8_t)chip->read((start + pos) & 0x3fffff) * 256;
+	if (reverse && fraction)
 	{
 		if (pos) { pos--; fraction = (1 << TL_SHIFT) - fraction; }
 		else fraction = 0;
 	}
-	const uint32_t address = voice->start + pos;
+	const uint32_t address = start + pos;
 	uint32_t first = address & ~1u;
-	if (first < voice->start)
+	if (first < start)
 		return compact_byte(compact, first + 2) * 256;
 	uint32_t second = first + 2;
-	if (second >= voice->start + voice->end)
+	if (second >= start + end)
 	{
-		second = (voice->start + voice->loop + 1) & ~1u;
-		if (second >= voice->start + voice->end)
+		second = (start + loop + 1) & ~1u;
+		if (second >= start + end)
 			second = first;
 	}
 	const int lo = compact_byte(compact, first);
@@ -535,6 +535,17 @@ static int compact_sample(const multipcm *chip, const multipcm_compact *compact,
 	const int phase = (int)(address & 1) * (1 << TL_SHIFT) + fraction;
 	return lo * 256 + (((hi - lo) * phase) >> (TL_SHIFT + 1 - 8));
 }
+
+static int compact_sample(const multipcm *chip, const multipcm_compact *compact,
+	const multipcm_voice *voice, uint32_t pos, int fraction)
+{
+	return compact_sample_at(chip, compact, voice->start, voice->loop, voice->end, voice->reverse, pos, fraction);
+}
+
+/* The offline stereo arrangement's pan for each instrument (voice_ticks) */
+static const uint8_t pans[8] = { 0, 2, 14, 1, 15, 3, 13, 0 };
+
+bool multipcm_old_loop;    /* (port: every voice through voice_ticks, as before voice_ticks_compact) */
 
 /* One voice's next 'count' ticks, its emitted samples added to the sums. The voices do not depend on
    each other, and the sums are of integers, so the voices go one at a time (each keeps its state at hand)
@@ -606,7 +617,6 @@ static void voice_ticks(multipcm *chip, multipcm_compact *compact, int index, co
 			   stereo arrangement gives each instrument a stable, modest pan. */
 			if (compact && compact->arrange_stereo)
 			{
-				static const uint8_t pans[8] = { 0, 2, 14, 1, 15, 3, 13, 0 };
 				vol = (vol & 127) | ((unsigned)pans[(voice->start >> 5) & 7] << 7);
 			}
 			if (chip->category_gain[voice->category] != 256)    /* (a port's mix: its category's gain) */
@@ -617,6 +627,122 @@ static void voice_ticks(multipcm *chip, multipcm_compact *compact, int index, co
 		if (!voice->playing)    /* (its release ran out this tick: it plays no more) */
 			break;
 	}
+}
+
+/* voice_ticks for an 8-bit voice of the reduced-rate bank, the same sums and the same state after: the
+   voice's state is held in locals for the ticks (the stores to the sums, int32_t as some of its fields
+   are, would otherwise have it read again after each), and what the ticks cannot change (its sample,
+   rates, LFO depths, pan and gain) is read once. A tick that makes no output sample reads none. */
+static void voice_ticks_compact(multipcm *chip, multipcm_compact *compact, int index, const uint8_t *emits,
+	int count, int32_t *left, int32_t *right)
+{
+	multipcm_voice *const voice = &chip->voices[index];
+	uint32_t offset = voice->offset, total_level = voice->total_level;
+	int32_t volume = voice->volume, prev_sample = voice->prev_sample;
+	uint8_t state = voice->state;
+	bool reverse = voice->reverse, playing = true;
+	const uint32_t start = voice->start, loop = voice->loop, end = voice->end, base_step = voice->step;
+	const uint32_t dest_total_level = voice->dest_total_level, pan = voice->pan << 7;
+	const int32_t total_level_step = voice->total_level_step, gain = chip->category_gain[voice->category];
+	const int32_t attack_rate = voice->attack_rate, decay1_rate = voice->decay1_rate, decay2_rate = voice->decay2_rate;
+	const int32_t release_rate = voice->release_rate, decay_level = voice->decay_level;
+	const bool vibrato = voice->vibrato != 0, tremolo = voice->tremolo != 0, arrange = compact->arrange_stereo;
+	const uint32_t arranged_pan = (uint32_t)pans[(start >> 5) & 7] << 7;
+	int output = 0;
+
+	for (int i = 0; i < count; ++i)
+	{
+		const bool emit = emits[i] != 0;
+		uint32_t vol = (total_level >> TL_SHIFT) | pan;
+		uint32_t spos = offset >> TL_SHIFT;
+		uint32_t step = base_step;
+		const int32_t fpart = (int32_t)(offset & ((1 << TL_SHIFT) - 1));
+		int32_t sample, envelope;
+
+		if (reverse)
+			spos = end - spos - 1;
+		sample = emit ? compact_sample_at(chip, compact, start, loop, end, reverse, spos, fpart) : 0;
+		if (vibrato)
+		{
+			step = step * (uint32_t)lfo_step(&voice->pitch_lfo);
+			step >>= TL_SHIFT;
+		}
+		offset += step;
+		if (spos ^ (offset >> TL_SHIFT))
+			prev_sample = 0;    /* (voice_ticks' csample: none read in this path) */
+		if (offset >= (end << TL_SHIFT))
+		{
+			offset -= (end - loop) << TL_SHIFT;
+			reverse = false;
+		}
+		if ((total_level >> TL_SHIFT) != dest_total_level)
+			total_level += (uint32_t)total_level_step;
+		if (tremolo)
+		{
+			sample = sample * lfo_step(&voice->amplitude_lfo);
+			sample >>= TL_SHIFT;
+		}
+		/* envelope_update, with no reverb (voice_ticks_compact is not used for a voice that has it) */
+		switch (state)
+		{
+			case ATTACK:
+				volume += (int32_t)(((int64_t)((0x817 << (EG_SHIFT - 1)) - volume) * attack_rate) >> 24);
+				if (volume >= (0x3ff << EG_SHIFT))
+				{
+					state = DECAY1;
+					if (decay1_rate >= (0x400 << EG_SHIFT))    /* skip decay 1 */
+						state = DECAY2;
+					volume = 0x3ff << EG_SHIFT;
+				}
+				envelope = tables.linear_to_exp_volume[volume >> EG_SHIFT];
+				break;
+			case DECAY1:
+				volume -= decay1_rate;
+				if (volume <= 0)
+					volume = 0;
+				if (volume >> (EG_SHIFT + 6) <= decay_level)
+					state = DECAY2;
+				envelope = tables.linear_to_exp_volume[volume >> EG_SHIFT];
+				break;
+			case DECAY2:
+				volume -= decay2_rate;
+				if (volume <= 0)
+					volume = 0;
+				envelope = tables.linear_to_exp_volume[volume >> EG_SHIFT];
+				break;
+			case RELEASE:
+				volume -= release_rate;
+				if (volume <= 0)
+				{
+					volume = 0;
+					set_playing(chip, index, false);
+					playing = false;
+				}
+				envelope = tables.linear_to_exp_volume[volume >> EG_SHIFT];
+				break;
+			default:
+				envelope = 1 << TL_SHIFT;
+				break;
+		}
+		if (emit)
+		{
+			sample = (sample * envelope) >> 10;
+			if (arrange)
+				vol = (vol & 127) | arranged_pan;
+			if (gain != 256)
+				sample = (sample * gain) >> 8;
+			left[output] += (tables.left_pan[vol] * sample) >> TL_SHIFT;
+			right[output++] += (tables.right_pan[vol] * sample) >> TL_SHIFT;
+		}
+		if (!playing)    /* (its release ran out this tick: it plays no more) */
+			break;
+	}
+	voice->offset = offset;
+	voice->total_level = total_level;
+	voice->volume = volume;
+	voice->prev_sample = prev_sample;
+	voice->state = state;
+	voice->reverse = reverse;
 }
 
 static int generate(multipcm *chip, multipcm_compact *compact, int32_t *left, int32_t *right, int count)
@@ -648,7 +774,10 @@ static int generate(multipcm *chip, multipcm_compact *compact, int32_t *left, in
 			l[o] = r[o] = 0;
 		/* (a voice whose release ends takes itself off the list, keeping its own link to the next) */
 		for (int index = chip->next_active[MULTIPCM_VOICES]; index != MULTIPCM_VOICES; index = chip->next_active[index])
-			voice_ticks(chip, compact, index, emits, ticks, l, r);
+			if (compact && !(chip->voices[index].format & 4) && !chip->voices[index].reverb && !multipcm_old_loop)
+				voice_ticks_compact(chip, compact, index, emits, ticks, l, r);
+			else
+				voice_ticks(chip, compact, index, emits, ticks, l, r);
 		if (!compact)
 			for (int o = 0; o < outputs; ++o)
 			{

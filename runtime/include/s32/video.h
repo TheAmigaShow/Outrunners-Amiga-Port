@@ -73,6 +73,12 @@ void s32_video_menu_direct(bool enabled);
    layer (as while racing; not in menus that have them the other way round). SIMPLESPRITES turns it on. */
 void s32_video_simple_sprites(bool enabled);
 
+/* Amiga profiling (MIXBENCH): the frames that follow drawn as if no sprite were shown (a measurement only:
+   the frame is drawn again as it is before it is shown), and the output cleared, as a measure of the memory's
+   speed */
+void s32_video_bench_no_sprites(bool enabled);
+void s32_video_bench_clear(void);
+
 /* The same from the chips' images, for the tools that read the ROM set (the reference, the scaffold): the
    tile ROM (16x16 tiles, 128 bytes each) and the sprite ROMs (32-bit words, big endian), as game/data.h
    holds them; the video takes the tiles' pens out of the image and reads the sprites' words in it */
