@@ -71,6 +71,9 @@ typedef struct
 	size_t bytes;
 	named_address *names;
 	size_t name_count;
+	uint16_t *pages;       /* for each 256-byte page the piece that holds all of it, plus 1; 0: search (find) */
+	size_t page_count;
+	size_t pages_for;      /* the count of pieces the pages were made for */
 } data_region;
 
 static data_region program = { .folder = "data" }, sound = { .folder = "sound/data" };
@@ -953,14 +956,13 @@ static void forget_files(void)
 	file_count = 0;
 }
 
-/* The piece of 'region' holding 'address', or NULL */
-static const uint8_t *find(data_region *region, uint32_t address)
+/* the piece the search below finds for an address: the last one that starts at or before it, if it holds
+   it; else count */
+static size_t search(const data_region *region, uint32_t address)
 {
 	size_t low = 0, high = region->count;
 	const piece *pieces = region->pieces;
 
-	if (region->last < region->count && address - pieces[region->last].address < pieces[region->last].size)
-		return pieces[region->last].data + (address - pieces[region->last].address);
 	while (low < high)
 	{
 		const size_t middle = (low + high) / 2;
@@ -970,10 +972,66 @@ static const uint8_t *find(data_region *region, uint32_t address)
 		else
 			high = middle;
 	}
-	if (low == 0 || address - pieces[low - 1].address >= pieces[low - 1].size)
+	return low == 0 || address - pieces[low - 1].address >= pieces[low - 1].size ? region->count : low - 1;
+}
+
+/* The page table: for each 256-byte page, how many pieces start at or before its first byte; find goes on
+   from there past the few pieces that start in the page before the address, and so comes to the search's
+   piece. Made again when the pieces change; on no memory, none (nor past 4 MB, the program's being 2 MB:
+   16 KB of table), and find searches. */
+static void make_pages(data_region *region)
+{
+	uint32_t end = 0;
+
+	free(region->pages);
+	region->pages = NULL;
+	region->page_count = 0;
+	region->pages_for = region->count;
+	for (size_t index = 0; index < region->count; index++)
+		if (region->pieces[index].address + region->pieces[index].size > end)
+			end = region->pieces[index].address + region->pieces[index].size;
+	if (end == 0 || end > 0x400000u || !(region->pages = calloc((end + 0xffu) >> 8, sizeof *region->pages)))
+		return;
+	region->page_count = (end + 0xffu) >> 8;
+	if (region->count >= 0xffffu)
+	{
+		free(region->pages);
+		region->pages = NULL;
+		region->page_count = 0;
+		return;
+	}
+	for (size_t page = 0, index = 0; page < region->page_count; page++)
+	{
+		while (index < region->count && region->pieces[index].address <= (uint32_t)page << 8)
+			index++;
+		region->pages[page] = (uint16_t)index;
+	}
+}
+
+/* The piece of 'region' holding 'address', or NULL: the last one found, the page table's, or the search's */
+static const uint8_t *find(data_region *region, uint32_t address)
+{
+	const piece *pieces = region->pieces;
+	size_t found;
+
+	if (region->last < region->count && address - pieces[region->last].address < pieces[region->last].size)
+		return pieces[region->last].data + (address - pieces[region->last].address);
+	if (region->pages_for != region->count)
+		make_pages(region);
+	if ((address >> 8) < region->page_count)
+	{
+		size_t next = region->pages[address >> 8];    /* (the pieces that start at or before the page) */
+
+		while (next < region->count && pieces[next].address <= address)
+			next++;
+		if (next == 0 || address - pieces[next - 1].address >= pieces[next - 1].size)
+			return NULL;
+		found = next - 1;
+	}
+	else if ((found = search(region, address)) == region->count)
 		return NULL;
-	region->last = low - 1;
-	return pieces[low - 1].data + (address - pieces[low - 1].address);
+	region->last = found;
+	return pieces[found].data + (address - pieces[found].address);
 }
 
 /* An address of the program's chips as the pieces are named: the code's chips repeat four times below

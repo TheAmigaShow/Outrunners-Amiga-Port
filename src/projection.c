@@ -268,6 +268,14 @@ const size_t game_code_count = 244;
    no code was found at, which call_function refuses */
 uint32_t function_number(uint32_t address)
 {
+	/* (port: an address below the first function's, such as an unused object's 0, is none; the last answer
+	   for each of 256 slots is kept, as the state's projection asks the same few hundred every frame) */
+	static uint32_t cached_address[256] = { 1u }, cached_number[256];
+	const uint32_t slot = (address ^ address >> 8) & 255u;
+	if (address < game_code[0].address)
+		return NO_FUNCTION;
+	if (cached_address[slot] == address)
+		return cached_number[slot];
 	const uint32_t rows = FUNCTION_COUNT - 1;
 	uint32_t low = 0, high = rows;
 	while (low < high)
@@ -278,9 +286,10 @@ uint32_t function_number(uint32_t address)
 		else
 			high = middle;
 	}
-	if (low < rows && game_code[low].address == address)
-		return low + 1;
-	return NO_FUNCTION;
+	const uint32_t number = low < rows && game_code[low].address == address ? low + 1 : NO_FUNCTION;
+	cached_address[slot] = address;
+	cached_number[slot] = number;
+	return number;
 }
 
 /* a function's number as the original's address, for the state's hash; anything else (NO_FUNCTION

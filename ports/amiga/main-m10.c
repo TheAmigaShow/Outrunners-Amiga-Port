@@ -667,7 +667,7 @@ static int run_game(int argc, char **argv)
 	char stack_probe;
 	static char data_probe;
 
-	bool pair_scenery = true, eager_sprites = false, exact_fades = false, menu_mixer = false, simple_sprites = false, pace_given = false, half = false, live = false, require_pcm22 = false, use_pcm16 = false;
+	bool pair_scenery = true, eager_sprites = false, exact_fades = false, menu_mixer = false, simple_sprites = false, frame_state = false, pace_given = false, half = false, live = false, require_pcm22 = false, use_pcm16 = false;
 	int8_t *bank = NULL;
 	while (argc > 1)
 	{
@@ -680,6 +680,7 @@ static int run_game(int argc, char **argv)
 		else if (!strcmp(option, "EXACTFADES")) exact_fades = true;
 		else if (!strcmp(option, "MENUMIXER")) menu_mixer = true;
 		else if (!strcmp(option, "SIMPLESPRITES")) simple_sprites = true;
+		else if (!strcmp(option, "FRAMESTATE")) frame_state = true;
 		else if (!strcmp(option, "OPENINGTRACE")) trace_opening = audio_stats = true;
 		else if (!strcmp(option, "CHIMETRACE")) trace_chime = audio_stats = true;
 		else if (!strcmp(option, "AUDIOSTATS")) audio_stats = true;
@@ -701,7 +702,7 @@ static int run_game(int argc, char **argv)
 	}
 	if ((require_pcm22 && use_pcm16) || argc > 5 || (argc > 1 && strcmp(argv[1], "AGA") && strcmp(argv[1], "RTG") && strcmp(argv[1], "P96")))
 	{
-		fprintf(stderr, "Usage: OutRunners [AGA|RTG|P96] [assets-directory [benchmark-script [first-frame]]] [HALF] [FINE] [EAGER] [EXACTFADES] [MENUMIXER] [SIMPLESPRITES] [ADAPTIVE|FIXEDPACE] [LIVE] [PCM22|PCM16] [AUDIOSTATS] [CHIMETRACE] [OPENINGTRACE] [FXGUARD] [MENU30|FIXEDMENU] [FX512] [AGC] [TICKSOUND]\nDisplay check: OutRunners AGATEST or P96TEST\n");
+		fprintf(stderr, "Usage: OutRunners [AGA|RTG|P96] [assets-directory [benchmark-script [first-frame]]] [HALF] [FINE] [EAGER] [EXACTFADES] [MENUMIXER] [SIMPLESPRITES] [FRAMESTATE] [ADAPTIVE|FIXEDPACE] [LIVE] [PCM22|PCM16] [AUDIOSTATS] [CHIMETRACE] [OPENINGTRACE] [FXGUARD] [MENU30|FIXEDMENU] [FX512] [AGC] [TICKSOUND]\nDisplay check: OutRunners AGATEST or P96TEST\n");
 		return 1;
 	}
 	if (argc > 1 && !strcmp(argv[1], "RTG")) display = AMIGA_RTG;
@@ -853,6 +854,7 @@ static int run_game(int argc, char **argv)
 		startup_message("Initialising the game");
 		program_reset();
 		program_frame_done = frame_done;
+		program_frame_state = frame_state;    /* (FRAMESTATE: the variables put in the work RAM each frame, as for the tests' hashes) */
 		if (streaming > 0 && !tick_sound && !benchmark_script)
 		{
 			rt_sound = true;

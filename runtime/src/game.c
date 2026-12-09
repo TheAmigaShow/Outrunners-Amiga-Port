@@ -30,6 +30,7 @@
 
 uint32_t psw;
 void (*program_frame_done)(void);
+int program_frame_state = 1;
 
 /* the game's state (ram.h's struct game): the work RAM of the one world the program runs, which the board
    reads too (program_reset hands it over) */
@@ -142,13 +143,13 @@ void world_ram_end(void)
 void frame_end(void)
 {
 	frames++;
-	if (world_ram_depth == 0)
+	if (world_ram_depth == 0 && program_frame_state)
 		world_project();    /* (the port hashes the state and dumps it there) */
 	if (program_frame_done)
 		program_frame_done();
 	/* and back: the projection also puts the code's addresses in place of the function numbers the C
 	   keeps in the work RAM (the objects' handlers), which the C goes on reading */
-	if (world_ram_depth == 0)
+	if (world_ram_depth == 0 && program_frame_state)
 		world_unproject();
 }
 

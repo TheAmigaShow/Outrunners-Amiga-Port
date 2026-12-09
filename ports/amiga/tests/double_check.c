@@ -142,6 +142,9 @@ int main(int argc, char **argv)
 	if (getenv("MENU_MIXER")) s32_video_menu_direct(false);    /* (menus by the general mixer, as before) */
 	if (getenv("SIMPLE_SPRITES")) s32_video_simple_sprites(true);    /* (every frame, not only racing) */
 #endif
+#ifdef HAVE_FRAME_STATE
+	if (getenv("NO_FRAME_STATE")) program_frame_state = 0;    /* (as the Amiga runs: no copy of the variables each frame) */
+#endif
 	if (argc != 5)
 	{
 		fputs("Usage: double_check ASSETS SCRIPT 565|332 HASHES-FILE\n", stderr);

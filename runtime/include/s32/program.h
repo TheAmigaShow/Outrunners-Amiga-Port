@@ -41,6 +41,10 @@ uint32_t program_interrupts(void);      /* interrupts it took */
 
 /* Called each time the program finishes a frame */
 extern void (*program_frame_done)(void);
+/* 1 (the default): at each frame's end, before program_frame_done, the game's variables the C keeps
+   apart are put in the work RAM (and the objects' handlers as addresses) for the port to hash or dump, and
+   taken back after it. A port that reads none of them there sets 0, which saves that copy each frame. */
+extern int program_frame_state;
 
 #ifdef __cplusplus
 }
