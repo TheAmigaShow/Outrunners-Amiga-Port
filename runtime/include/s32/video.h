@@ -78,6 +78,12 @@ void s32_video_simple_sprites(bool enabled);
    speed */
 void s32_video_bench_no_sprites(bool enabled);
 void s32_video_bench_clear(void);
+/* (MIXBENCH: the dense road path's rows: CLASSIFY finds which rows show the road and draws none, SETUP
+   draws none, SCENERY only those with no road, ROAD only those with road; 0 all; the count of road rows the
+   last CLASSIFY found, or -1 if the dense path did not draw) */
+enum { S32_BENCH_ALL, S32_BENCH_CLASSIFY, S32_BENCH_SETUP, S32_BENCH_SCENERY, S32_BENCH_ROAD };
+void s32_video_bench_rows(int mode);
+int s32_video_bench_road_rows(void);
 
 /* The same from the chips' images, for the tools that read the ROM set (the reference, the scaffold): the
    tile ROM (16x16 tiles, 128 bytes each) and the sprite ROMs (32-bit words, big endian), as game/data.h

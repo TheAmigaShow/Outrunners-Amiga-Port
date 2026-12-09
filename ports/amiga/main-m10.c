@@ -174,26 +174,40 @@ static bool skip_race_draw(enum audio_scene scene, bool can_skip)
    drawn four times as it is, four times as if no sprite were shown, and the output cleared four times,
    with the sound not moved on meanwhile (a short gap may be heard), each timed; the frame is then drawn
    once more as usual to be shown. Where the mixer's time goes, sprites or road and scenery, and the
-   memory's speed. */
+   memory's speed; and (PROF12, without sprites) the rows' setup alone, the rows with no road, and those
+   with road. */
 static bool mix_bench;
 #ifdef ORUNNERS_PROFILE
 static void run_mix_bench(void)
 {
 	void (*pump)(void) = s32_video_pump;
 	const double ms = 1000.0 / amiga_profile_clock_hz();
+	double spent[6];
 	s32_video_pump = NULL;
-	const uint32_t t0 = amiga_profile_clock();
-	for (int i = 0; i < 4; i++) s32_video_draw_frame();
-	const uint32_t t1 = amiga_profile_clock();
-	s32_video_bench_no_sprites(true);
-	for (int i = 0; i < 4; i++) s32_video_draw_frame();
+	s32_video_bench_rows(S32_BENCH_CLASSIFY);
+	s32_video_draw_frame();    /* (which rows show the road; untimed) */
+	const int road_rows = s32_video_bench_road_rows();
+	for (int part = 0; part < 6; part++)
+	{
+		static const int modes[6] = { S32_BENCH_ALL, S32_BENCH_ALL, S32_BENCH_SETUP, S32_BENCH_SCENERY, S32_BENCH_ROAD, -1 };
+		s32_video_bench_no_sprites(part > 0);
+		if (modes[part] >= 0) s32_video_bench_rows(modes[part]);
+		const uint32_t start = amiga_profile_clock();
+		for (int i = 0; i < 4; i++)
+			if (modes[part] >= 0) s32_video_draw_frame();
+			else s32_video_bench_clear();
+		spent[part] = (amiga_profile_clock() - start) * ms / 4;
+	}
+	s32_video_bench_rows(S32_BENCH_ALL);
 	s32_video_bench_no_sprites(false);
-	const uint32_t t2 = amiga_profile_clock();
-	for (int i = 0; i < 4; i++) s32_video_bench_clear();
-	const uint32_t t3 = amiga_profile_clock();
 	s32_video_pump = pump;
 	printf("MIXBENCH: a frame drawn %.2f ms, without its sprites %.2f ms, the output cleared %.2f ms\n",
-		(t1 - t0) * ms / 4, (t2 - t1) * ms / 4, (t3 - t2) * ms / 4);
+		spent[0], spent[1], spent[5]);
+	if (road_rows >= 0)
+		printf("MIXBENCH rows (no sprites): setup only %.2f ms, the %d scenery rows %.2f ms, the %d road rows %.2f ms\n",
+			spent[2], 224 - road_rows, spent[3], road_rows, spent[4]);
+	else
+		printf("MIXBENCH rows: the frame was not drawn by the dense road path\n");
 }
 #endif
 

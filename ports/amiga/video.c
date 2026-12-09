@@ -3005,6 +3005,21 @@ static const sky_strip *sky_strip_at(sky_strip *strips, const zoomed_row *row, u
 
 /* MIXBENCH: the sprites' rows of the direct path, or a row of none (s32_video_bench_no_sprites) */
 static bool bench_no_sprites;
+static int bench_mode;    /* (s32_video_bench_rows) */
+static bool bench_road_row[HEIGHT];
+static int bench_road_rows, bench_dense_frames;
+
+void s32_video_bench_rows(int mode)
+{
+	if (mode == S32_BENCH_CLASSIFY)
+		bench_dense_frames = 0;
+	bench_mode = mode;
+}
+
+int s32_video_bench_road_rows(void)
+{
+	return bench_dense_frames ? bench_road_rows : -1;
+}
 static uint16_t bench_empty_row[322];
 
 void s32_video_bench_no_sprites(bool enabled)
@@ -3494,6 +3509,11 @@ static void draw_dense_road(const mixing *setup, const mix_layer *road, const mi
 	memset(groups[1].key, 0, sizeof groups[1].key);
 	color_groups *const tiled = video.graphics.tile_count <= ADDRESSABLE_TILES ? groups : NULL;
 	sky_band band = { .map_row = -1, .cell = -1 };
+	if (bench_mode == S32_BENCH_CLASSIFY)
+	{
+		bench_road_rows = 0;
+		bench_dense_frames++;
+	}
 	bool in_sky = scenery_filter != NULL;
 	for (int y = 0; y < HEIGHT; y++)
 	{
@@ -3504,6 +3524,19 @@ static void draw_dense_road(const mixing *setup, const mix_layer *road, const mi
 		const int backdrop = backdrop_pen(y);
 		if ((y & 31) == 31) VIDEO_PUMP();
 		if (frame_double && (y & 1)) continue;
+		if (bench_mode)
+		{
+			if (bench_mode == S32_BENCH_CLASSIFY)
+			{
+				uint16_t pens[322];
+				bench_road_row[y] = scrolled_span(&road_row, pens, 0, 320) != 320;
+				bench_road_rows += bench_road_row[y];
+				continue;
+			}
+			if (bench_mode == S32_BENCH_SETUP || (bench_mode == S32_BENCH_SCENERY && bench_road_row[y])
+				|| (bench_mode == S32_BENCH_ROAD && !bench_road_row[y]))
+				continue;
+		}
 		direct_spans(strips, skies, colors, tiled, setup, road, sky, back, &sky_row, &road_row, y, backdrop, shade, native_scale);
 		if (frame_double) double_direct_row(y);
 	}
