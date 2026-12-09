@@ -84,6 +84,9 @@ void s32_video_bench_clear(void);
 enum { S32_BENCH_ALL, S32_BENCH_CLASSIFY, S32_BENCH_SETUP, S32_BENCH_SCENERY, S32_BENCH_ROAD };
 void s32_video_bench_rows(int mode);
 int s32_video_bench_road_rows(void);
+/* (MIXBENCH, profiling builds: count the pixels of each drawing path while on; the counts, by path) */
+void s32_video_bench_count(bool enabled);
+const unsigned long *s32_video_bench_paths(void);
 
 /* The same from the chips' images, for the tools that read the ROM set (the reference, the scaffold): the
    tile ROM (16x16 tiles, 128 bytes each) and the sprite ROMs (32-bit words, big endian), as game/data.h

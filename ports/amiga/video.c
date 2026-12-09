@@ -82,8 +82,22 @@ bool amiga_video_c_mixer(void)
 }
 
 #ifdef S32_VIDEO_CHECK
-static unsigned long video_check_paths[24];    /* (tests: pixels each drawing path wrote) */
+static unsigned long video_check_paths[28];    /* (tests: pixels each drawing path wrote) */
 #define VCOUNT(i, n) (video_check_paths[i] += (n))
+#elif defined(ORUNNERS_PROFILE)
+/* (MIXBENCH: the same counts, for one frame drawn while bench_counting is on) */
+static unsigned long bench_paths[28];
+static bool bench_counting;
+#define VCOUNT(i, n) (bench_counting ? (void)(bench_paths[i] += (n)) : (void)0)
+void s32_video_bench_count(bool enabled)
+{
+	if (enabled) memset(bench_paths, 0, sizeof bench_paths);
+	bench_counting = enabled;
+}
+const unsigned long *s32_video_bench_paths(void)
+{
+	return bench_paths;
+}
 #else
 #define VCOUNT(i, n) ((void)0)
 #endif
@@ -3305,6 +3319,8 @@ static void sky_tiles(color_groups *groups, const zoomed_row *row, const mix_lay
 {
 	const int step = row->x_step == (1u << 20) ? 1 : -1;
 	unsigned column = (row->x_start >> 20) + step * (x - video.visible.left - video.side);
+	VCOUNT(24, 1);
+	VCOUNT(25, end - x);
 	while (x < end)
 	{
 		const int within = column & 15;
@@ -3457,7 +3473,7 @@ static void direct_spans(road_strip *strips, sky_strip *skies, sprite_color *col
 		}
 		while (x < 320)
 		{
-#ifdef S32_VIDEO_CHECK
+#if defined(S32_VIDEO_CHECK) || defined(ORUNNERS_PROFILE)
 			const int run_from = x;
 #endif
 			x = sprite_run(sprites, out16, out8, colors, x);
@@ -3569,6 +3585,8 @@ static void draw_dense_road(const mixing *setup, const mix_layer *road, const mi
 				|| (bench_mode == S32_BENCH_ROAD && !bench_road_row[y]))
 				continue;
 		}
+		VCOUNT(26, shade != NULL);
+		VCOUNT(27, native_scale);
 		direct_spans(strips, skies, colors, tiled, setup, road, sky, back, &sky_row, &road_row, y, backdrop, shade, native_scale);
 		if (frame_double) double_direct_row(y);
 	}

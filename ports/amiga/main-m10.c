@@ -187,6 +187,11 @@ static void run_mix_bench(void)
 	s32_video_bench_rows(S32_BENCH_CLASSIFY);
 	s32_video_draw_frame();    /* (which rows show the road; untimed) */
 	const int road_rows = s32_video_bench_road_rows();
+	s32_video_bench_rows(S32_BENCH_ALL);
+	s32_video_bench_count(true);
+	s32_video_draw_frame();    /* (the pixels each path draws; untimed) */
+	s32_video_bench_count(false);
+	const unsigned long *paths = s32_video_bench_paths();
 	for (int part = 0; part < 6; part++)
 	{
 		static const int modes[6] = { S32_BENCH_ALL, S32_BENCH_ALL, S32_BENCH_SETUP, S32_BENCH_SCENERY, S32_BENCH_ROAD, -1 };
@@ -208,6 +213,10 @@ static void run_mix_bench(void)
 			spent[2], 224 - road_rows, spent[3], road_rows, spent[4]);
 	else
 		printf("MIXBENCH rows: the frame was not drawn by the dense road path\n");
+	printf("MIXBENCH paths (pixels): road tiles %lu, of them scenery spans %lu in %lu calls; road strips opaque %lu,"
+		" clear %lu, over scenery %lu; pairs road %lu, sky shade %lu, sky %lu, per pixel %lu; sprite runs %lu;"
+		" rows shaded %lu, native scale %lu\n", paths[9], paths[25], paths[24], paths[4], paths[5], paths[8],
+		paths[0], paths[1], paths[2], paths[3], paths[6], paths[26], paths[27]);
 }
 #endif
 
