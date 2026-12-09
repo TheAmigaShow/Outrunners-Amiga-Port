@@ -10,6 +10,7 @@
 #include "s32/profile.h"
 #include "s32/script.h"
 #include "s32/video.h"
+extern bool road_row_thinning;    /* (src/engine/sprites.c: SIMPLESPRITES thins long rows of objects) */
 #include "sound/chips.h"
 #include "sound/support.h"
 
@@ -816,6 +817,7 @@ static int run_game(int argc, char **argv)
 		s32_video_exact_fades(exact_fades);
 		s32_video_menu_direct(!menu_mixer);
 		s32_video_simple_sprites(simple_sprites);    /* (SIMPLESPRITES: with the road above the scenery, as while racing) */
+		road_row_thinning = simple_sprites;    /* (and every other object of rows of 3 or more hidden) */
 		s32_video_show_screens(1);
 		amiga_display_target(half);
 		/* ADAPTIVE is the pacing of the real-time sound clock unless FIXEDPACE says otherwise */
@@ -916,6 +918,7 @@ cleanup:
 	if (error) return startup_error(error);
 	return 0;
 }
+
 
 int main(int argc, char **argv)
 {

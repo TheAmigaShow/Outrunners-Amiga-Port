@@ -332,6 +332,7 @@ uint32_t animation_advance(uint32_t leftover);
 void animation_start(uint32_t animation);
 void finish_sprite_list(void);
 void road_row_draw(uint32_t rom_offset_and_palette, uint32_t piece_width, uint32_t *p_last_piece, uint32_t *p_step_height);
+extern bool road_row_thinning;    /* (port option: every other object of long rows hidden; off by default) */
 void road_row_pair_draw(uint32_t rom_offset_and_palette, uint32_t piece_width, uint32_t *p_last_piece, uint32_t *p_step_height);
 
 /* objects/backgrounds.c: the backgrounds: their layers and animations, the palette cycles, the sunset, the backdrops */

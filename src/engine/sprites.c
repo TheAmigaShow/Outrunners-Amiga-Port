@@ -921,6 +921,18 @@ void finish_sprite_list(void)
 	screen->sprite_groups = 0u;
 }
 
+/* Port option (SIMPLESPRITES): in rows of 3 or more identical objects, every other one is still placed
+   but given no height, so it is not drawn. Its key is its position along the course over the row's
+   spacing, so the same objects stay hidden as the row scrolls. Collisions use the row's hit boxes and
+   are unchanged. Off by default. */
+bool road_row_thinning;
+
+static void road_row_hide(uint32_t entry)
+{
+	SPRITE_WORDS(entry + 0x4u)[0] &= 0xFC00u;
+	SPRITE_WORDS(entry + 0x3004u)[0] &= 0xFC00u;
+}
+
 /* Draws the row's items in view: ends the object once end_position is not past the view's start
    (race_copy window_segment); nothing while first_position is beyond the draw distance
    (screen->draw_distance >> 7 segments); moves first_position up to the first item in view; for each
@@ -942,6 +954,8 @@ void road_row_draw(uint32_t rom_offset_and_palette, uint32_t piece_width, uint32
 	struct road_segment *ring_segment = NULL;
 	const struct sprite_piece *piece = NULL;
 	uint16_t items_in_view = 0;
+	uint32_t item_entry = 0, thin_parity = 0;
+	bool thin_rows = false;
 	uint32_t flags = 0, flags_long = 0, previous_first_position = 0;
 
 	item_position = (uint16_t)current_object->road_row.first_position;
@@ -1005,6 +1019,8 @@ void road_row_draw(uint32_t rom_offset_and_palette, uint32_t piece_width, uint32
 	sprite_then_height_bits = piece->sprite;
 	size_steps = sprite_size_steps_ADDRESS + sprite_then_height_bits * 4u;
 	sprite_entry = screen->sprite_list_last + 0x10u;
+	thin_rows = road_row_thinning && current_object->road_row.count >= 3u;
+	thin_parity = thin_rows ? divide_u16(item_position, spacing) & 1u : 0u;
 	current_object->size_step = 0xFFu;
 	for (;;)
 	{
@@ -1061,6 +1077,7 @@ void road_row_draw(uint32_t rom_offset_and_palette, uint32_t piece_width, uint32
 			sprite_width &= 0x3FFu;
 			if (screen->sprite_list_limit <= sprite_entry)
 				break;
+			item_entry = sprite_entry;
 			SPRITE_WORDS(sprite_entry + 0x3000u)[0] = (uint16_t)attributes_and_size;
 			SPRITE_WORDS(sprite_entry + 0x3000u)[1] = (uint16_t)(attributes_and_size >> 16u);
 			SPRITE_WORDS(sprite_entry)[0] = (uint16_t)attributes_and_size;
@@ -1126,6 +1143,8 @@ void road_row_draw(uint32_t rom_offset_and_palette, uint32_t piece_width, uint32
 			SPRITE_WORDS(sprite_entry + 0x3000u)[1] = 0u;
 			depth_list->head = ((sprite_entry - 0x10u) >> 4) | 0x8000u;
 			screen->sprite_groups++;
+			if (thin_rows && ((thin_parity + item_count - items_left) & 1u) != 0u)
+				road_row_hide(item_entry);
 			sprite_entry += 0x10u;
 		}
 		ring_segment = pointer_to(address_of(ring_segment) + ring_step);
@@ -1171,6 +1190,8 @@ void road_row_pair_draw(uint32_t rom_offset_and_palette, uint32_t piece_width, u
 	struct road_segment *ring_segment = NULL;
 	const struct sprite_piece *piece = NULL;
 	uint16_t items_in_view = 0;
+	uint32_t item_entry = 0, thin_parity = 0;
+	bool thin_rows = false;
 	uint32_t flags = 0, flags_long = 0, previous_first_position = 0;
 
 	mirror_bits = 0x43u;
@@ -1235,6 +1256,8 @@ void road_row_pair_draw(uint32_t rom_offset_and_palette, uint32_t piece_width, u
 	sprite_then_height_bits = piece->sprite;
 	size_steps = sprite_size_steps_ADDRESS + sprite_then_height_bits * 4u;
 	sprite_entry = screen->sprite_list_last + 0x10u;
+	thin_rows = road_row_thinning && current_object->road_row.count >= 3u;
+	thin_parity = thin_rows ? divide_u16(item_position, spacing) & 1u : 0u;
 	current_object->size_step = 0xFFu;
 	for (;;)
 	{
@@ -1283,6 +1306,7 @@ void road_row_pair_draw(uint32_t rom_offset_and_palette, uint32_t piece_width, u
 			SPRITE_WORDS(sprite_entry + 0x10u)[0] = (uint16_t)attributes_and_size;
 			SPRITE_WORDS(sprite_entry + 0x10u)[1] = (uint16_t)(attributes_and_size >> 16u);
 			attributes_and_size = attributes_and_size ^ mirror_bits;
+			item_entry = sprite_entry;
 			SPRITE_WORDS(sprite_entry + 0x3000u)[0] = (uint16_t)attributes_and_size;
 			SPRITE_WORDS(sprite_entry + 0x3000u)[1] = (uint16_t)(attributes_and_size >> 16u);
 			SPRITE_WORDS(sprite_entry)[0] = (uint16_t)attributes_and_size;
@@ -1378,6 +1402,11 @@ void road_row_pair_draw(uint32_t rom_offset_and_palette, uint32_t piece_width, u
 			SPRITE_WORDS(sprite_entry + 0x3000u)[1] = 0u;
 			depth_list->head = ((sprite_entry - 0x20u) >> 4) | 0x8000u;
 			screen->sprite_groups += 2u;
+			if (thin_rows && ((thin_parity + item_count - items_left) & 1u) != 0u)
+			{
+				road_row_hide(item_entry);
+				road_row_hide(item_entry + 0x10u);
+			}
 			sprite_entry += 0x10u;
 		}
 		ring_segment = pointer_to(address_of(ring_segment) + ring_step);

@@ -1880,7 +1880,8 @@ static int draw_sprite(uint32_t entry, int x_offset, int y_offset, const area *i
 		const bool reuse = packed_output && abs(y_end - y) >= 4;
 		const int visible_width = right - left + 1;
 		const bool paired = !pens && reuse && !half_scenery && visible_width >= 48 && abs(y_end - y) >= 32
-			&& scenery_filter && ((simple_sprites && road_over_scenery()) || scenery_filter(frame_address));
+			&& scenery_filter && ((simple_sprites && road_over_scenery()
+				&& (width != (sprite.bits8 ? 4 : 8) * source_width || height != source_height)) || scenery_filter(frame_address));
 		sprite_art *art = !pens && reuse && !paired && bits == 4 && s32_workers_count() == 0
 			? cached_art(frame_address, source_width * 8, source_height, end_pen) : NULL;
 		unsigned source_y = phase >> 16;
