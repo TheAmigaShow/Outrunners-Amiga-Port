@@ -146,8 +146,9 @@ int main(int argc, char **argv)
 	if (getenv("NO_FRAME_STATE")) program_frame_state = 0;    /* (as the Amiga runs: no copy of the variables each frame) */
 #endif
 #ifdef HAVE_OLD_ROWS
-	if (getenv("OLD_ROWS")) old_rows = true;
-	if (getenv("OLD_SKY")) old_sky = true;    /* (OLDSKY: the scenery from its tiles every time) */    /* (OLDROWS: the rows as PROF12 drew them) */
+	if (getenv("OLD_ROWS")) old_rows = true;    /* (OLDROWS: the rows as PROF12 drew them) */
+	if (getenv("OLD_SKY")) old_sky = true;    /* (OLDSKY: the scenery from its tiles every time) */
+	if (getenv("OLD_GAME")) program_old_game = 1;    /* (OLDGAME: PROF15's ROM copies and string moves) */
 #endif
 	if (argc != 5)
 	{

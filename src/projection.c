@@ -399,6 +399,151 @@ void world_project(void)
 		game->object_area_2.objects[index].handler = function_address(game->object_area_2.objects[index].handler);
 }
 
+/* ---- (port, PROF16) the work RAM places world_project writes and world_unproject reads back, as offsets
+   in the work RAM, merged into spans: code that reaches memory by its address needs the world in the
+   work RAM only when it reaches one of them (world_projection_touches). Made from world_project's own
+   list: a field added there must be added here. ---- */
+#define PROJECTED_SPANS 512    /* (some 320 places: 2 x 0x7D handlers and the variables) */
+static uint32_t projected_from[PROJECTED_SPANS], projected_to[PROJECTED_SPANS];
+static int projected_count = -1;
+
+static void note_place(const void *place, size_t size)
+{
+	const uint32_t from = (uint32_t)((const uint8_t *)place - (const uint8_t *)game);
+	if (projected_count < PROJECTED_SPANS)
+	{
+		projected_from[projected_count] = from;
+		projected_to[projected_count] = from + (uint32_t)size;
+	}
+	projected_count++;
+}
+
+static void make_projected_spans(void)
+{
+	projected_count = 0;
+	note_place(&game->waiting_task_stack, sizeof game->waiting_task_stack);
+	note_place(&game->vblanks_since_start, sizeof game->vblanks_since_start);
+	note_place(&game->debug_timer_rounds, sizeof game->debug_timer_rounds);
+	note_place(&game->sprite_list_buffers, sizeof game->sprite_list_buffers);
+	note_place(&game->sprite_lists_set_up, sizeof game->sprite_lists_set_up);
+	note_place(&game->single_task, sizeof game->single_task);
+	note_place(&game->game_frame_count, sizeof game->game_frame_count);
+	note_place(&game->send_video_registers, sizeof game->send_video_registers);
+	note_place(&game->task_swapping, sizeof game->task_swapping);
+	note_place(&game->second_task_waiting, sizeof game->second_task_waiting);
+	note_place(&game->timer_interrupts_left, sizeof game->timer_interrupts_left);
+	note_place(&game->vblank_counter, sizeof game->vblank_counter);
+	note_place(&game->cleared_on_race_over, sizeof game->cleared_on_race_over);
+	note_place(&game->car_numbers, sizeof game->car_numbers);
+	note_place(&game->link_wait_frames_start, sizeof game->link_wait_frames_start);
+	note_place(&game->total_time_count, sizeof game->total_time_count);
+	note_place(&game->player_count, sizeof game->player_count);
+	note_place(&game->link_off, sizeof game->link_off);
+	note_place(&game->link_failed, sizeof game->link_failed);
+	note_place(&game->link_wait_frames, sizeof game->link_wait_frames);
+	note_place(&game->network_check_blink_counter, sizeof game->network_check_blink_counter);
+	note_place(&game->isdn_players_this_side, sizeof game->isdn_players_this_side);
+	note_place(&game->isdn_players_other_side, sizeof game->isdn_players_other_side);
+	note_place(&game->link_wait_count, sizeof game->link_wait_count);
+	note_place(&game->chute_entry_offset, sizeof game->chute_entry_offset);
+	note_place(&game->seat1_coin_units, sizeof game->seat1_coin_units);
+	note_place(&game->seat2_coin_units, sizeof game->seat2_coin_units);
+	note_place(&game->wheel_motor, sizeof game->wheel_motor);
+	note_place(&game->switches, sizeof game->switches);
+	note_place(&game->previous_switches, sizeof game->previous_switches);
+	note_place(&game->switches_pressed, sizeof game->switches_pressed);
+	note_place(&game->switches_released, sizeof game->switches_released);
+	note_place(&game->second_io_chip_port_f, sizeof game->second_io_chip_port_f);
+	note_place(&game->seat_1_player, sizeof game->seat_1_player);
+	note_place(&game->seat_1_wheel, sizeof game->seat_1_wheel);
+	note_place(&game->seat_1_gas, sizeof game->seat_1_gas);
+	note_place(&game->seat_1_brake, sizeof game->seat_1_brake);
+	note_place(&game->seat_2_player, sizeof game->seat_2_player);
+	note_place(&game->seat_2_wheel, sizeof game->seat_2_wheel);
+	note_place(&game->seat_2_gas, sizeof game->seat_2_gas);
+	note_place(&game->seat_2_brake, sizeof game->seat_2_brake);
+	note_place(&game->lcd_send_buffer_1, sizeof game->lcd_send_buffer_1);
+	note_place(&game->lcd_send_buffer_2, sizeof game->lcd_send_buffer_2);
+	note_place(&game->lcd_restart_frames, sizeof game->lcd_restart_frames);
+	note_place(&game->lcd_send_step, sizeof game->lcd_send_step);
+	note_place(&game->lcd_busy, sizeof game->lcd_busy);
+	note_place(&game->lcd_init_step, sizeof game->lcd_init_step);
+	note_place(&game->test_mode_on, sizeof game->test_mode_on);
+	note_place(&game->test_mode_flags, sizeof game->test_mode_flags);
+	note_place(&game->test_mode_cursor, sizeof game->test_mode_cursor);
+	note_place(&game->test_mode_page_cursor, sizeof game->test_mode_page_cursor);
+	note_place(&game->test_mode_routine, sizeof game->test_mode_routine);
+	note_place(&game->test_mode_buttons, sizeof game->test_mode_buttons);
+	note_place(&game->test_mode_buttons_previous, sizeof game->test_mode_buttons_previous);
+	note_place(&game->test_mode_buttons_pressed, sizeof game->test_mode_buttons_pressed);
+	note_place(&game->test_mode_buttons_released, sizeof game->test_mode_buttons_released);
+	note_place(&game->test_mode_blink_timer, sizeof game->test_mode_blink_timer);
+	note_place(&game->sound_test_number_a, sizeof game->sound_test_number_a);
+	note_place(&game->sound_test_number_b, sizeof game->sound_test_number_b);
+	note_place(&game->test_mode_sound_queue_write, sizeof game->test_mode_sound_queue_write);
+	note_place(&game->test_mode_sound_queue_read, sizeof game->test_mode_sound_queue_read);
+	note_place(&game->test_mode_sound_queue, sizeof game->test_mode_sound_queue);
+	note_place(&game->test_mode_privilege_mode, sizeof game->test_mode_privilege_mode);
+	note_place(&game->object_area_1.spare_object.handler, sizeof game->object_area_1.spare_object.handler);
+	for (size_t index = 0; index < 0x7C; index++)
+		note_place(&game->object_area_1.objects[index].handler, sizeof game->object_area_1.objects[index].handler);
+	note_place(&game->object_area_2.spare_object.handler, sizeof game->object_area_2.spare_object.handler);
+	for (size_t index = 0; index < 0x7C; index++)
+		note_place(&game->object_area_2.objects[index].handler, sizeof game->object_area_2.objects[index].handler);
+	if (projected_count > PROJECTED_SPANS)
+	{
+		projected_count = 1;    /* (too many to keep: the whole work RAM, as before) */
+		projected_from[0] = 0;
+		projected_to[0] = 0x20000;
+		return;
+	}
+	/* sorted by start (insertion: a few hundred, once), then the touching ones merged */
+	for (int i = 1; i < projected_count; i++)
+		for (int j = i; j > 0 && projected_from[j - 1] > projected_from[j]; j--)
+		{
+			const uint32_t from = projected_from[j], to = projected_to[j];
+			projected_from[j] = projected_from[j - 1];
+			projected_to[j] = projected_to[j - 1];
+			projected_from[j - 1] = from;
+			projected_to[j - 1] = to;
+		}
+	int merged = 0;
+	for (int i = 1; i < projected_count; i++)
+		if (projected_from[i] <= projected_to[merged])
+		{
+			if (projected_to[i] > projected_to[merged]) projected_to[merged] = projected_to[i];
+		}
+		else
+		{
+			merged++;
+			projected_from[merged] = projected_from[i];
+			projected_to[merged] = projected_to[i];
+		}
+	projected_count = merged + 1;
+}
+
+/* Whether the 'length' bytes from 'address' reach a place world_project writes: anything not in the work
+   RAM does not; a run that leaves its 1 MB area, or is a work RAM's size or more, is taken to */
+int world_projection_touches(uint32_t address, uint32_t length)
+{
+	if (projected_count < 0)
+		make_projected_spans();
+	address &= 0xffffff;
+	if (length == 0)
+		return 0;
+	if (length >= 0x20000u || ((address ^ (address + length - 1u)) & 0xf00000u))
+		return 1;
+	if ((address & 0xf00000u) != 0x200000u)
+		return 0;
+	const uint32_t from = address & 0x1ffffu, to = from + length;
+	if (to > 0x20000u)
+		return 1;    /* (wraps round the work RAM's mirror) */
+	for (int i = 0; i < projected_count && projected_from[i] < to; i++)
+		if (projected_to[i] > from)
+			return 1;
+	return 0;
+}
+
 /* back from the work RAM, after code that reaches memory by its address */
 void world_unproject(void)
 {
@@ -478,3 +623,172 @@ void world_unproject(void)
 	world->test_mode_privilege_mode = game->test_mode_privilege_mode;
 }
 
+/* (port, PROF16) what world_project and then world_unproject leave changed, without the work in between
+   reaching memory: the variables the same both ways (each put in the work RAM and read back), and each
+   object's handler as the two give it back: a function's number the same number, and a function's address
+   left there its number. For code that reaches no place world_project writes (world_projection_touches). */
+static uint32_t small_round[FUNCTION_COUNT];    /* (a number's way back, 0 until first asked) */
+
+static uint32_t handler_round_trip(uint32_t handler)
+{
+	if (handler != NO_FUNCTION && handler < FUNCTION_COUNT)
+	{
+		if (!small_round[handler])
+			small_round[handler] = address_function(function_address(handler)) + 1u;
+		return small_round[handler] - 1u;
+	}
+	return address_function(function_address(handler));
+}
+
+void world_round_trip(void)
+{
+	game->waiting_task_stack = world->waiting_task_stack;
+	game->vblanks_since_start = world->vblanks_since_start;
+	game->debug_timer_rounds = world->debug_timer_rounds;
+	game->sprite_list_buffers = world->sprite_list_buffers;
+	game->sprite_lists_set_up = world->sprite_lists_set_up;
+	game->single_task = world->single_task;
+	game->game_frame_count = world->game_frame_count;
+	game->send_video_registers = world->send_video_registers;
+	game->task_swapping = world->task_swapping;
+	game->second_task_waiting = world->second_task_waiting;
+	game->timer_interrupts_left = world->timer_interrupts_left;
+	game->vblank_counter = world->vblank_counter;
+	game->cleared_on_race_over = world->cleared_on_race_over;
+	for (size_t index = 0; index < 0x8; index++)
+		game->car_numbers[index] = world->car_numbers[index];
+	game->link_wait_frames_start = world->link_wait_frames_start;
+	game->total_time_count = world->total_time_count;
+	game->player_count = world->player_count;
+	game->link_off = world->link_off;
+	game->link_failed = world->link_failed;
+	game->link_wait_frames = world->link_wait_frames;
+	game->network_check_blink_counter = world->network_check_blink_counter;
+	game->isdn_players_this_side = world->isdn_players_this_side;
+	game->isdn_players_other_side = world->isdn_players_other_side;
+	game->link_wait_count = world->link_wait_count;
+	game->chute_entry_offset = world->chute_entry_offset;
+	game->seat1_coin_units = world->seat1_coin_units;
+	game->seat2_coin_units = world->seat2_coin_units;
+	for (size_t index = 0; index < 0x2; index++)
+		game->wheel_motor[index] = world->wheel_motor[index];
+	game->switches = world->switches;
+	game->previous_switches = world->previous_switches;
+	game->switches_pressed = world->switches_pressed;
+	game->switches_released = world->switches_released;
+	game->second_io_chip_port_f = world->second_io_chip_port_f;
+	game->seat_1_player = world->seat_1_player;
+	game->seat_1_wheel = world->seat_1_wheel;
+	game->seat_1_gas = world->seat_1_gas;
+	game->seat_1_brake = world->seat_1_brake;
+	game->seat_2_player = world->seat_2_player;
+	game->seat_2_wheel = world->seat_2_wheel;
+	game->seat_2_gas = world->seat_2_gas;
+	game->seat_2_brake = world->seat_2_brake;
+	for (size_t index = 0; index < 0x10; index++)
+		game->lcd_send_buffer_1[index] = world->lcd_send_buffer_1[index];
+	for (size_t index = 0; index < 0x10; index++)
+		game->lcd_send_buffer_2[index] = world->lcd_send_buffer_2[index];
+	game->lcd_restart_frames = world->lcd_restart_frames;
+	game->lcd_send_step = world->lcd_send_step;
+	game->lcd_busy = world->lcd_busy;
+	game->lcd_init_step = world->lcd_init_step;
+	game->test_mode_on = world->test_mode_on;
+	game->test_mode_flags = world->test_mode_flags;
+	game->test_mode_cursor = world->test_mode_cursor;
+	game->test_mode_page_cursor = world->test_mode_page_cursor;
+	game->test_mode_routine = function_address(world->test_mode_routine);
+	game->test_mode_buttons = world->test_mode_buttons;
+	game->test_mode_buttons_previous = world->test_mode_buttons_previous;
+	game->test_mode_buttons_pressed = world->test_mode_buttons_pressed;
+	game->test_mode_buttons_released = world->test_mode_buttons_released;
+	game->test_mode_blink_timer = world->test_mode_blink_timer;
+	game->sound_test_number_a = world->sound_test_number_a;
+	game->sound_test_number_b = world->sound_test_number_b;
+	game->test_mode_sound_queue_write = world->test_mode_sound_queue_write;
+	game->test_mode_sound_queue_read = world->test_mode_sound_queue_read;
+	for (size_t index = 0; index < 0x10; index++)
+		game->test_mode_sound_queue[index] = world->test_mode_sound_queue[index];
+	game->test_mode_privilege_mode = world->test_mode_privilege_mode;
+	world->waiting_task_stack = game->waiting_task_stack;
+	world->vblanks_since_start = game->vblanks_since_start;
+	world->debug_timer_rounds = game->debug_timer_rounds;
+	world->sprite_list_buffers = game->sprite_list_buffers;
+	world->sprite_lists_set_up = game->sprite_lists_set_up;
+	world->single_task = game->single_task;
+	world->game_frame_count = game->game_frame_count;
+	world->send_video_registers = game->send_video_registers;
+	world->task_swapping = game->task_swapping;
+	world->second_task_waiting = game->second_task_waiting;
+	world->timer_interrupts_left = game->timer_interrupts_left;
+	world->vblank_counter = game->vblank_counter;
+	world->cleared_on_race_over = game->cleared_on_race_over;
+	for (size_t index = 0; index < 0x8; index++)
+		world->car_numbers[index] = game->car_numbers[index];
+	world->link_wait_frames_start = game->link_wait_frames_start;
+	world->total_time_count = game->total_time_count;
+	world->player_count = game->player_count;
+	world->link_off = game->link_off;
+	world->link_failed = game->link_failed;
+	world->link_wait_frames = game->link_wait_frames;
+	world->network_check_blink_counter = game->network_check_blink_counter;
+	world->isdn_players_this_side = game->isdn_players_this_side;
+	world->isdn_players_other_side = game->isdn_players_other_side;
+	world->link_wait_count = game->link_wait_count;
+	world->chute_entry_offset = game->chute_entry_offset;
+	world->seat1_coin_units = game->seat1_coin_units;
+	world->seat2_coin_units = game->seat2_coin_units;
+	for (size_t index = 0; index < 0x2; index++)
+		world->wheel_motor[index] = game->wheel_motor[index];
+	world->switches = game->switches;
+	world->previous_switches = game->previous_switches;
+	world->switches_pressed = game->switches_pressed;
+	world->switches_released = game->switches_released;
+	world->second_io_chip_port_f = game->second_io_chip_port_f;
+	world->seat_1_player = game->seat_1_player;
+	world->seat_1_wheel = game->seat_1_wheel;
+	world->seat_1_gas = game->seat_1_gas;
+	world->seat_1_brake = game->seat_1_brake;
+	world->seat_2_player = game->seat_2_player;
+	world->seat_2_wheel = game->seat_2_wheel;
+	world->seat_2_gas = game->seat_2_gas;
+	world->seat_2_brake = game->seat_2_brake;
+	for (size_t index = 0; index < 0x10; index++)
+		world->lcd_send_buffer_1[index] = game->lcd_send_buffer_1[index];
+	for (size_t index = 0; index < 0x10; index++)
+		world->lcd_send_buffer_2[index] = game->lcd_send_buffer_2[index];
+	world->lcd_restart_frames = game->lcd_restart_frames;
+	world->lcd_send_step = game->lcd_send_step;
+	world->lcd_busy = game->lcd_busy;
+	world->lcd_init_step = game->lcd_init_step;
+	world->test_mode_on = game->test_mode_on;
+	world->test_mode_flags = game->test_mode_flags;
+	world->test_mode_cursor = game->test_mode_cursor;
+	world->test_mode_page_cursor = game->test_mode_page_cursor;
+	world->test_mode_routine = address_function(game->test_mode_routine);
+	world->test_mode_buttons = game->test_mode_buttons;
+	world->test_mode_buttons_previous = game->test_mode_buttons_previous;
+	world->test_mode_buttons_pressed = game->test_mode_buttons_pressed;
+	world->test_mode_buttons_released = game->test_mode_buttons_released;
+	world->test_mode_blink_timer = game->test_mode_blink_timer;
+	world->sound_test_number_a = game->sound_test_number_a;
+	world->sound_test_number_b = game->sound_test_number_b;
+	world->test_mode_sound_queue_write = game->test_mode_sound_queue_write;
+	world->test_mode_sound_queue_read = game->test_mode_sound_queue_read;
+	for (size_t index = 0; index < 0x10; index++)
+		world->test_mode_sound_queue[index] = game->test_mode_sound_queue[index];
+	world->test_mode_privilege_mode = game->test_mode_privilege_mode;
+	/* (the trip gives back what it gave last time for what it gave: a handler still as the last trip left
+	   it is left so) */
+	static uint32_t settled[2][0x7D];
+	struct object_area *const areas[2] = { &game->object_area_1, &game->object_area_2 };
+	for (int area = 0; area < 2; area++)
+	{
+		uint32_t *const last = settled[area];
+		if (areas[area]->spare_object.handler != last[0x7C])
+			last[0x7C] = areas[area]->spare_object.handler = handler_round_trip(areas[area]->spare_object.handler);
+		for (size_t index = 0; index < 0x7C; index++)
+			if (areas[area]->objects[index].handler != last[index])
+				last[index] = areas[area]->objects[index].handler = handler_round_trip(areas[area]->objects[index].handler);
+	}
+}

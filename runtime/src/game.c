@@ -31,6 +31,10 @@
 uint32_t psw;
 void (*program_frame_done)(void);
 int program_frame_state = 1;
+/* OLDGAME: ROM copies built byte by byte each time, and the world put in the work RAM around every string
+   move (PROF15 and before), in place of PROF16's kept copies and moves that leave the world where it is
+   when they do not reach it */
+int program_old_game;
 
 /* the game's state (ram.h's struct game): the work RAM of the one world the program runs, which the board
    reads too (program_reset hands it over) */
@@ -284,11 +288,23 @@ uint8_t *ram_outside(uint32_t address)
 			copy = outside_next;
 			outside_next = (outside_next + 1) % OUTSIDE_COPIES;
 		}
-		for (uint32_t index = 0; index < sizeof outside_copy[copy]; index++)
+		/* (the ROM's bytes from that place do not change: the first copy of each place is kept, and a later
+		   one is that again; PROF16) */
+		static uint8_t pristine[16][sizeof outside_copy[0]];
+		static uint32_t pristine_address[16];
+		const unsigned slot = (address ^ address >> 9) & 15;
+		if (!program_old_game && pristine_address[slot] == address)
+			memcpy(outside_copy[copy], pristine[slot], sizeof outside_copy[copy]);
+		else
 		{
-			/* (0 where no piece has data: what the code reads through such a copy is the ROM's data) */
-			const uint8_t *byte = data_if_any(address + index);
-			outside_copy[copy][index] = byte ? *byte : 0;
+			for (uint32_t index = 0; index < sizeof outside_copy[copy]; index++)
+			{
+				/* (0 where no piece has data: what the code reads through such a copy is the ROM's data) */
+				const uint8_t *byte = data_if_any(address + index);
+				outside_copy[copy][index] = byte ? *byte : 0;
+			}
+			memcpy(pristine[slot], outside_copy[copy], sizeof pristine[slot]);
+			pristine_address[slot] = address;
 		}
 		outside_address[copy] = address;
 		return outside_copy[copy];
@@ -588,6 +604,22 @@ static void move_string_in_place(uint32_t source, uint32_t source_length, uint32
 void move_string(uint32_t source, uint32_t source_length, uint32_t dest, uint32_t dest_length, uint32_t element_size,
                  uint32_t fill_rest, uint32_t downward, uint32_t fill, uint32_t *dest_end, uint32_t *source_end)
 {
+	/* (PROF16: a move that reaches none of the world's places leaves the world where it is: what it reads and
+	   writes is the same either way, and the trip's other changes are made without it. What it reaches:
+	   the source's elements, and the destination's, where a byte move's downward fill starts past them by
+	   the count moved) */
+	const uint32_t step = element_size ? element_size : 1u;
+	const uint32_t count = source_length < dest_length ? source_length : dest_length;
+	if (!program_old_game && source_length < 0x10000u && dest_length < 0x10000u
+		&& !world_projection_touches(source, source_length * step)
+		&& !world_projection_touches(dest, dest_length * step + (step == 1u ? count : 0u)))
+	{
+		/* (what the world's trip to the work RAM and back changes still happens: world_round_trip) */
+		if (world_ram_depth == 0)
+			world_round_trip();
+		move_string_in_place(source, source_length, dest, dest_length, element_size, fill_rest, downward, fill, dest_end, source_end);
+		return;
+	}
 	world_ram_begin();
 	move_string_in_place(source, source_length, dest, dest_length, element_size, fill_rest, downward, fill, dest_end, source_end);
 	world_ram_end();

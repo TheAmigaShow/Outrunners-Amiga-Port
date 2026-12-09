@@ -45,6 +45,7 @@ extern void (*program_frame_done)(void);
    apart are put in the work RAM (and the objects' handlers as addresses) for the port to hash or dump, and
    taken back after it. A port that reads none of them there sets 0, which saves that copy each frame. */
 extern int program_frame_state;
+extern int program_old_game;    /* (OLDGAME: PROF15's ROM copies and string moves) */
 
 #ifdef __cplusplus
 }

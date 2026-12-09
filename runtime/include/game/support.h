@@ -92,6 +92,10 @@ typedef uint32_t unaligned_uint32;
    the program ROM (a link left at 0 in an object a scenario crafted), the bus reads the ROM there and drops
    writes, so it gets a copy of the ROM to read and write; anywhere else the program stops */
 uint8_t *ram_outside(uint32_t address);
+/* whether the bytes from an address reach a place world_project puts the world in (src/projection.c) */
+int world_projection_touches(uint32_t address, uint32_t length);
+/* what world_project and world_unproject leave changed, for code that reaches none of those places */
+void world_round_trip(void);
 
 static inline uint8_t *ram(uint32_t address)
 {
