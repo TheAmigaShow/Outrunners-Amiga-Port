@@ -69,9 +69,10 @@ static bool old_rows = false;
 /* OLDSKY: the scenery drawn from its tiles wherever the road shows it (PROF14 and before), in place of
    PROF15's lines of it kept in colour from frame to frame (sky_line) */
 static bool old_sky = false;
-/* OLDDRAW: the sprite rows of direct_sprite_row with the pen's shift worked out by a multiply for both
-   widths, and the road's runs with no sprite pixels found pair by pair (PROF20 and before), in place of
-   PROF21's: a version of the row for each width (shifts), and the runs found eight pixels at a time */
+/* OLDDRAW: the road's runs with no sprite pixels found pair by pair (PROF20 and before), in place of
+   PROF21's eight pixels at a time. (PROF21's sprite rows, one for each width with shifts, were slower on
+   the 68060 than the one row with its multiply: the compiler's bit-field instructions and spills; P21's
+   own runs, 3.57 -> 4.72 ms a tick drawing sprites. Back as it was in PROF22) */
 static bool old_draw = false;
 
 void amiga_video_use_old_draw(bool enabled)
@@ -1421,9 +1422,8 @@ static void draw_sprite_row(const sprite_drawing *sprite, bool from_ram, uint32_
 /* Direct ROM colours, with no shadow or exclusion window. Phase counts source
    pixels in 16.16 from the original, unclipped edge. A terminator still applies
    when clipping or minification skips every pixel of the word that contains it. */
-static inline __attribute__((always_inline)) void direct_sprite_row_of(uint16_t *dst, uint32_t bank,
-	uint32_t address, int x, int end, int dx, uint32_t phase, uint32_t step, int bits, int end_pen, int color,
-	const uint16_t *lookup)
+static void direct_sprite_row(uint16_t *dst, uint32_t bank, uint32_t address, int x, int end,
+	int dx, uint32_t phase, uint32_t step, int bits, int end_pen, int color, const uint16_t *lookup)
 {
 	const int per_word = bits == 8 ? 4 : 8;     /* 32 / bits, bits is 4 or 8 */
 	const int mask = (1 << bits) - 1;
@@ -1446,7 +1446,7 @@ static inline __attribute__((always_inline)) void direct_sprite_row_of(uint16_t 
 		while (phase < limit && x != end)
 		{
 			const int pos = (phase >> 16) & (per_word - 1);
-			const int pen = (word >> ((per_word - 1 - pos) << (bits == 8 ? 3 : 2))) & mask;
+			const int pen = (word >> ((per_word - 1 - pos) * bits)) & mask;
 			if (lookup)
 			{
 				/* (an indirect pen: 0 is skipped inside a word, the end pen at its edges) */
@@ -1464,25 +1464,6 @@ static inline __attribute__((always_inline)) void direct_sprite_row_of(uint16_t 
 		if (end_pen && (word & mask) == (unsigned)end_pen)
 			break;
 	}
-}
-
-/* (OLDDRAW: one row for both widths, its shift by the width at run time) */
-static __attribute__((noinline)) void direct_sprite_row_any(uint16_t *dst, uint32_t bank, uint32_t address,
-	int x, int end, int dx, uint32_t phase, uint32_t step, int bits, int end_pen, int color, const uint16_t *lookup)
-{
-	direct_sprite_row_of(dst, bank, address, x, end, dx, phase, step, bits, end_pen, color, lookup);
-}
-
-/* (PROF21: a row for each width, the pen's place a constant shift) */
-static void direct_sprite_row(uint16_t *dst, uint32_t bank, uint32_t address, int x, int end,
-	int dx, uint32_t phase, uint32_t step, int bits, int end_pen, int color, const uint16_t *lookup)
-{
-	if (old_draw)
-		direct_sprite_row_any(dst, bank, address, x, end, dx, phase, step, bits, end_pen, color, lookup);
-	else if (bits == 8)
-		direct_sprite_row_of(dst, bank, address, x, end, dx, phase, step, 8, end_pen, color, lookup);
-	else
-		direct_sprite_row_of(dst, bank, address, x, end, dx, phase, step, 4, end_pen, color, lookup);
 }
 
 /* Four bounded slots for immutable 4-bit ROM artwork. Decode rows on demand;
