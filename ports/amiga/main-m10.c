@@ -177,7 +177,7 @@ static bool skip_race_draw(enum audio_scene scene, bool can_skip)
    memory's speed; and (PROF12, without sprites) the rows' setup alone, the rows with no road, and those
    with road. */
 static bool mix_bench;
-static bool sampling;    /* (SAMPLE: sampler.c, written to P21-SAMPLES.bin) */
+static bool sampling;    /* (SAMPLE: sampler.c, written to P22-SAMPLES.bin) */
 #ifdef ORUNNERS_PROFILE
 static void run_mix_bench(void)
 {
@@ -953,7 +953,7 @@ static int run_game(int argc, char **argv)
 #endif
 		program_run();
 #ifdef ORUNNERS_PROFILE
-		if (sampling) amiga_sampler_stop("P21-SAMPLES.bin");
+		if (sampling) amiga_sampler_stop("P22-SAMPLES.bin");
 		profile_display = amiga_display_describe();
 #endif
 		if (audio_stats) play_end = ticks();
