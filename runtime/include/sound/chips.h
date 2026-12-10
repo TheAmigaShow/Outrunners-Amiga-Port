@@ -56,7 +56,8 @@ void sound_cpu_attach(void);
 /* The YM3438 timers due by 'time' run out (sound_cpu.c calls it where a block starts) */
 extern uint64_t sound_next_timer; /* earliest board-cycle deadline, UINT64_MAX when idle */
 extern bool multipcm_old_loop;    /* (s32/multipcm.h: the MultiPCM's voices through their first loop, OLDPCM) */
-extern int multipcm_half_ticks;    /* (s32/multipcm.h: HALFFX, HALFFXSAFE: a trial, two chip ticks at a time) */
+extern int multipcm_half_ticks;
+void sound_chips_count_voices(unsigned counts[3]);    /* (the effects chip's active voices: car, speech, other) */    /* (s32/multipcm.h: HALFFX, HALFFXSAFE: a trial, two chip ticks at a time) */
 extern uint64_t sound_next_timer_z80;    /* ... the first Z80 cycle that reaches it (0: the next block works it out) */
 uint64_t sound_access_time(void);         /* the board time of the Z80 block's reads and writes */
 void sound_chips_timers_due(uint64_t time);

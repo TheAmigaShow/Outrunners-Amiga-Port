@@ -862,6 +862,16 @@ static bool kept_whole(uint32_t start)
 	return start < 0x026119u || (start >= 0x0AAE1Eu && start < 0x0E8555u) || (start >= 0x0FB53Fu && start < 0x0FFF6Eu);
 }
 
+void multipcm_count_voices(const multipcm *chip, unsigned counts[3])
+{
+	counts[0] = counts[1] = counts[2] = 0;
+	for (int index = chip->next_active[MULTIPCM_VOICES]; index != MULTIPCM_VOICES; index = chip->next_active[index])
+	{
+		const uint32_t start = chip->voices[index].start;
+		counts[start < 0x026119u ? 0 : kept_whole(start) ? 1 : 2]++;
+	}
+}
+
 static int generate(multipcm *chip, multipcm_compact *compact, int32_t *left, int32_t *right, int count)
 {
 	int output = 0;

@@ -616,3 +616,8 @@ const int32_t *sound_chips_wide_mix(size_t *frames)
 	*frames = wide_channels ? sound.mix_frames : 0;
 	return wide_mix;
 }
+
+void sound_chips_count_voices(unsigned counts[3])
+{
+	multipcm_count_voices(&sound.pcm, counts);
+}

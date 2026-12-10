@@ -126,6 +126,10 @@ extern bool multipcm_old_loop;    /* (port: the voices' first loop, voice_ticks,
    2: all but the car's (engine, tyres) and the speech) */
 extern int multipcm_half_ticks;
 
+/* The voices on the active list now, by their sample: [0] the car's, [1] speech, [2] the rest
+   (counting only: for the voice-usage log, PROF24) */
+void multipcm_count_voices(const multipcm *chip, unsigned counts[3]);
+
 int multipcm_generate_compact(multipcm *chip, multipcm_compact *compact,
 	int32_t *left, int32_t *right, int native_ticks);
 
