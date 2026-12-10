@@ -726,6 +726,7 @@ static int run_game(int argc, char **argv)
 
 	bool pair_scenery = true, eager_sprites = false, exact_fades = false, menu_mixer = false, simple_sprites = false, frame_state = false, old_z80 = false, old_pcm = false, pace_given = false, half = false, live = false, require_pcm22 = false, use_pcm16 = false;
 	int sound_skip = 3;    /* (idle sound passes skipped after one: standard since Anthony, 2026-12-10; EXACTSOUND: 0, every pass, bit-identical) */
+	int half_fx = 2;    /* (the effects chip but the car's samples and the speech two ticks at a time: standard since Anthony, 2026-12-10, P20; FULLFX: 0) */
 	int8_t *bank = NULL;
 	while (argc > 1)
 	{
@@ -745,10 +746,11 @@ static int run_game(int argc, char **argv)
 		else if (!strcmp(option, "OLDSKY")) amiga_video_use_old_sky(true);
 		else if (!strcmp(option, "OLDGAME")) program_old_game = 1;
 		else if (!strcmp(option, "SOUNDSKIP")) sound_skip = 3;
-		else if (!strcmp(option, "EXACTSOUND")) sound_skip = 0;
+		else if (!strcmp(option, "EXACTSOUND")) sound_skip = half_fx = 0;    /* (the sound bit-identical) */
+		else if (!strcmp(option, "FULLFX")) half_fx = 0;
 		else if (!strcmp(option, "MORESKIP")) sound_skip = 7;    /* (a trial: up to 7 idle passes skipped) */
-		else if (!strcmp(option, "HALFFX")) multipcm_half_ticks = 1;    /* (a trial: the effects chip's voices two ticks at a time) */
-		else if (!strcmp(option, "HALFFXSAFE")) multipcm_half_ticks = 2;    /* (... all but the car's and the speech) */
+		else if (!strcmp(option, "HALFFX")) half_fx = 1;    /* (a trial: the effects chip's voices two ticks at a time) */
+		else if (!strcmp(option, "HALFFXSAFE")) half_fx = 2;    /* (... all but the car's and the speech) */
 		else if (!strcmp(option, "MIXBENCH")) mix_bench = true;
 		else if (!strcmp(option, "SAMPLE")) sampling = true;
 		else if (!strcmp(option, "OPENINGTRACE")) trace_opening = audio_stats = true;
@@ -772,7 +774,7 @@ static int run_game(int argc, char **argv)
 	}
 	if ((require_pcm22 && use_pcm16) || argc > 5 || (argc > 1 && strcmp(argv[1], "AGA") && strcmp(argv[1], "RTG") && strcmp(argv[1], "P96")))
 	{
-		fprintf(stderr, "Usage: OutRunners [AGA|RTG|P96] [assets-directory [benchmark-script [first-frame]]] [HALF] [FINE] [EAGER] [EXACTFADES] [MENUMIXER] [SIMPLESPRITES] [FRAMESTATE] [OLDZ80] [OLDPCM] [OLDROWS] [OLDSKY] [OLDGAME] [SOUNDSKIP] [EXACTSOUND] [MORESKIP] [HALFFX|HALFFXSAFE] [MIXBENCH] [SAMPLE] [ADAPTIVE|FIXEDPACE] [LIVE] [PCM22|PCM16] [AUDIOSTATS] [CHIMETRACE] [OPENINGTRACE] [FXGUARD] [MENU30|FIXEDMENU] [FX512] [AGC] [TICKSOUND]\nDisplay check: OutRunners AGATEST or P96TEST\n");
+		fprintf(stderr, "Usage: OutRunners [AGA|RTG|P96] [assets-directory [benchmark-script [first-frame]]] [HALF] [FINE] [EAGER] [EXACTFADES] [MENUMIXER] [SIMPLESPRITES] [FRAMESTATE] [OLDZ80] [OLDPCM] [OLDROWS] [OLDSKY] [OLDGAME] [SOUNDSKIP] [EXACTSOUND] [MORESKIP] [HALFFX|HALFFXSAFE|FULLFX] [MIXBENCH] [SAMPLE] [ADAPTIVE|FIXEDPACE] [LIVE] [PCM22|PCM16] [AUDIOSTATS] [CHIMETRACE] [OPENINGTRACE] [FXGUARD] [MENU30|FIXEDMENU] [FX512] [AGC] [TICKSOUND]\nDisplay check: OutRunners AGATEST or P96TEST\n");
 		return 1;
 	}
 	if (argc > 1 && !strcmp(argv[1], "RTG")) display = AMIGA_RTG;
@@ -918,6 +920,7 @@ static int run_game(int argc, char **argv)
 		sound_z80_calls(old_z80);    /* (OLDZ80: every block of the sound program calls for its time, as before PROF11) */
 		multipcm_old_loop = old_pcm;    /* (OLDPCM: the MultiPCM's voices through their first loop) */
 		sound_skip_passes = sound_skip;    /* (standard: idle passes skipped, not bit-identical; EXACTSOUND: 0) */
+		multipcm_half_ticks = half_fx;    /* (standard: 2, HALFFXSAFE; FULLFX, EXACTSOUND: 0) */
 #ifdef ORUNNERS_PROFILE
 		sound_program_time = s32_board.time_passes;
 		s32_board.time_passes = profiled_sound_time;
