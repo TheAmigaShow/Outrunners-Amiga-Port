@@ -40,6 +40,11 @@ static unsigned bench_first = 2401;
 static uint64_t bench_ticks[BENCH_COUNT + 1];
 static unsigned bench_presented;
 static uint32_t bench_drained;
+/* BENCH (PROF23): the same race every run, PROGDIR:Bench-Race.txt from frame 3001 for 6000 frames, unpaced,
+   with the profile's windows over just those frames: a timing that repeats, for comparing builds */
+static bool bench_long;
+enum { BENCH_LONG_FIRST = 3001, BENCH_LONG_COUNT = 6000 };
+static uint64_t bench_long_end;
 
 enum audio_scene { OTHER, CAR_SELECT, START_GRID, DRIVING, ROUTE_MAP, AUDIO_SCENES };
 static const char *const scene_names[] = {"other", "car_select", "start_grid", "driving", "route_map"};
@@ -177,7 +182,7 @@ static bool skip_race_draw(enum audio_scene scene, bool can_skip)
    memory's speed; and (PROF12, without sprites) the rows' setup alone, the rows with no road, and those
    with road. */
 static bool mix_bench;
-static bool sampling;    /* (SAMPLE: sampler.c, written to P22-SAMPLES.bin) */
+static bool sampling;    /* (SAMPLE: sampler.c, written to P23-SAMPLES.bin) */
 #ifdef ORUNNERS_PROFILE
 static void run_mix_bench(void)
 {
@@ -659,6 +664,29 @@ static void frame_done(void)
 			menu_tick_start = end;
 		}
 	}
+	else if (bench_long && number >= bench_first - 1)
+	{
+		const unsigned index = number - (bench_first - 1);
+		if (!index)
+		{
+			bench_ticks[0] = ticks();
+			bench_drained = amiga_audio_drained();
+#ifdef ORUNNERS_PROFILE
+			amiga_profile_start();    /* (the profile from here: the lead-in to the race left out) */
+#endif
+			return;
+		}
+#ifdef ORUNNERS_PROFILE
+		amiga_profile_tick(!frame_skipped, presented, amiga_video_frame_double(), profile_half, current_audio_scene());
+#endif
+		bench_presented += presented;
+		if (index == BENCH_LONG_COUNT)
+		{
+			bench_long_end = ticks();
+			bench_drained = amiga_audio_drained() - bench_drained;
+			program_stop();
+		}
+	}
 	else if (number >= bench_first - 1)
 	{
 		const unsigned index = number - (bench_first - 1);
@@ -753,6 +781,7 @@ static int run_game(int argc, char **argv)
 		else if (!strcmp(option, "HALFFX")) half_fx = 1;    /* (a trial: the effects chip's voices two ticks at a time) */
 		else if (!strcmp(option, "HALFFXSAFE")) half_fx = 2;    /* (... all but the car's and the speech) */
 		else if (!strcmp(option, "MIXBENCH")) mix_bench = true;
+		else if (!strcmp(option, "BENCH")) bench_long = true;
 		else if (!strcmp(option, "SAMPLE")) sampling = true;
 		else if (!strcmp(option, "OPENINGTRACE")) trace_opening = audio_stats = true;
 		else if (!strcmp(option, "CHIMETRACE")) trace_chime = audio_stats = true;
@@ -775,7 +804,7 @@ static int run_game(int argc, char **argv)
 	}
 	if ((require_pcm22 && use_pcm16) || argc > 5 || (argc > 1 && strcmp(argv[1], "AGA") && strcmp(argv[1], "RTG") && strcmp(argv[1], "P96")))
 	{
-		fprintf(stderr, "Usage: OutRunners [AGA|RTG|P96] [assets-directory [benchmark-script [first-frame]]] [HALF] [FINE] [EAGER] [EXACTFADES] [MENUMIXER] [SIMPLESPRITES] [FRAMESTATE] [OLDZ80] [OLDPCM] [OLDROWS] [OLDSKY] [OLDDRAW] [OLDGAME] [SOUNDSKIP] [EXACTSOUND] [MORESKIP] [HALFFX|HALFFXSAFE|FULLFX] [MIXBENCH] [SAMPLE] [ADAPTIVE|FIXEDPACE] [LIVE] [PCM22|PCM16] [AUDIOSTATS] [CHIMETRACE] [OPENINGTRACE] [FXGUARD] [MENU30|FIXEDMENU] [FX512] [AGC] [TICKSOUND]\nDisplay check: OutRunners AGATEST or P96TEST\n");
+		fprintf(stderr, "Usage: OutRunners [AGA|RTG|P96] [assets-directory [benchmark-script [first-frame]]] [HALF] [FINE] [EAGER] [EXACTFADES] [MENUMIXER] [SIMPLESPRITES] [FRAMESTATE] [OLDZ80] [OLDPCM] [OLDROWS] [OLDSKY] [OLDDRAW] [OLDGAME] [SOUNDSKIP] [EXACTSOUND] [MORESKIP] [HALFFX|HALFFXSAFE|FULLFX] [MIXBENCH] [BENCH] [SAMPLE] [ADAPTIVE|FIXEDPACE] [LIVE] [PCM22|PCM16] [AUDIOSTATS] [CHIMETRACE] [OPENINGTRACE] [FXGUARD] [MENU30|FIXEDMENU] [FX512] [AGC] [TICKSOUND]\nDisplay check: OutRunners AGATEST or P96TEST\n");
 		return 1;
 	}
 	if (argc > 1 && !strcmp(argv[1], "RTG")) display = AMIGA_RTG;
@@ -783,7 +812,8 @@ static int run_game(int argc, char **argv)
 	if (argc > 2)
 		path = argv[2];
 
-	if (argc >= 4) fx_guard = false;
+	if (argc >= 4 || bench_long) fx_guard = false;
+	if (bench_long) bench_first = BENCH_LONG_FIRST;
 	if (argc == 5)
 	{
 		char *end;
@@ -831,10 +861,10 @@ static int run_game(int argc, char **argv)
 	error = assets_load_with_progress(path, startup_message);
 	if (error) return startup_error(error);
 
-	if (argc >= 4)
+	if (argc >= 4 || bench_long)
 	{
 		char message[256];
-		benchmark_script = s32_script_load(argv[3], message, sizeof message);
+		benchmark_script = s32_script_load(argc >= 4 ? argv[3] : "PROGDIR:Bench-Race.txt", message, sizeof message);
 		if (!benchmark_script)
 			return startup_error(message);
 	}
@@ -953,7 +983,7 @@ static int run_game(int argc, char **argv)
 #endif
 		program_run();
 #ifdef ORUNNERS_PROFILE
-		if (sampling) amiga_sampler_stop("P22-SAMPLES.bin");
+		if (sampling) amiga_sampler_stop("P23-SAMPLES.bin");
 		profile_display = amiga_display_describe();
 #endif
 		if (audio_stats) play_end = ticks();
@@ -962,7 +992,18 @@ static int run_game(int argc, char **argv)
 			error = streaming ? "Music read, decode or AHI playback failed" : "AHI stream write failed";
 	}
 
-	if (bench_ticks[BENCH_COUNT])
+	if (bench_long_end)
+	{
+		const double seconds = (double)(bench_long_end - bench_ticks[0]) / clock_hz;
+		printf("BENCH: frames %u to %u of Bench-Race.txt in %.2f s: %.2f game ticks/s, %.2f frames/s presented, "
+			"%lu drained AHI queue events (unpaced, every frame drawn: compare BENCH runs only with each other; "
+			"two runs of one build should agree within about 1%%)\n",
+			bench_first, bench_first + BENCH_LONG_COUNT - 1, seconds, BENCH_LONG_COUNT / seconds,
+			bench_presented / seconds, (unsigned long)bench_drained);
+	}
+	else if (bench_long)
+		puts("BENCH: the race did not reach the end of the timed frames");
+	if (!bench_long && bench_ticks[BENCH_COUNT])
 	{
 		puts("frame,elapsed_us,sprite_us,draw_us,audio_service_us,present_us");
 		for (unsigned i = 1; i <= BENCH_COUNT; ++i)
