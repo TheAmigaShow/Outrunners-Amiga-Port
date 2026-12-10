@@ -273,6 +273,8 @@ if(ORUNNERS_DECOMPILED AND ORUNNERS_SOUND_DECOMPILED)
 				DEPENDS ${KALMS_DOUBLE_SOURCE} VERBATIM)
 			target_sources(OutRunners PRIVATE ports/amiga/video.c ${KALMS_DOUBLE_OBJECT})
 			set_source_files_properties(ports/amiga/video.c PROPERTIES COMPILE_DEFINITIONS ORUNNERS_AMIGA)
+			# (PROF24: the effects chip's loops without bit-field instructions, slow on the 68060: shifts)
+			set_source_files_properties(runtime/src/multipcm.c PROPERTIES COMPILE_OPTIONS -mnobitfield)
 		endif()
 		# the profiling build (OR060-PROF): where each game tick's time goes, printed when the game ends
 		option(ORUNNERS_PROFILE "Amiga: time the parts of each game tick (ports/amiga/profile.c)" OFF)

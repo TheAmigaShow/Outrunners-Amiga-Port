@@ -125,6 +125,7 @@ extern bool multipcm_old_loop;    /* (port: the voices' first loop, voice_ticks,
    in steps of two, each sample read at the pair's first tick. 0: off (the chip's own), 1: every voice,
    2: all but the car's (engine, tyres) and the speech) */
 extern int multipcm_half_ticks;
+extern bool multipcm_old_steady;    /* (OLDVOICE: steady voices as before PROF24) */
 
 /* The voices on the active list now, by their sample: [0] the car's, [1] speech, [2] the rest
    (counting only: for the voice-usage log, PROF24) */

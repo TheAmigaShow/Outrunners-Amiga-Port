@@ -49,6 +49,7 @@ const char *assets_load_with_progress(const char *folder, void (*progress)(const
    reaches the work RAM, as the bus would send it. Anywhere else, or in code, the program stops. The pieces
    keep each value in the host's order, at the width the asset gives it (what the C reads in place). */
 const uint8_t *data_at(uint32_t address);
+extern bool assets_old_lookup;    /* (OLDLOOKUP: data_at without the pages wholly in one piece, as before PROF24) */
 
 /* The byte at an address of the program's data as the program's chips hold it, for the board's bus
    (s32_board.program_at): on a big-endian processor a value's bytes lie the other way round in its piece */

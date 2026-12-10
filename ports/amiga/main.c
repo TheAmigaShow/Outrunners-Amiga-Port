@@ -504,6 +504,12 @@ static int run_game(int argc, char **argv)
 	{
 		const char *option = argv[argc - 1];
 		if (!strcmp(option, "HALF")) half = true;
+		/* (the detail presets, PROF24: HIGH the exact picture, as with none; MEDIUM the simpler big sprites
+		   and thinned rows of objects while racing (SIMPLESPRITES); LOW those and 2x2 pixels (HALF). The sound
+		   is the standard in all three: EXACTSOUND, FULLFX still apply with them) */
+		else if (!strcmp(option, "HIGH")) ;
+		else if (!strcmp(option, "MEDIUM")) simple_sprites = true;
+		else if (!strcmp(option, "LOW")) half = simple_sprites = true;
 		else if (!strcmp(option, "ADAPTIVE")) adaptive_pacing = true;
 		else if (!strcmp(option, "FIXEDPACE")) adaptive_pacing = false;
 		else if (!strcmp(option, "FINE")) pair_scenery = false;
@@ -518,6 +524,8 @@ static int run_game(int argc, char **argv)
 		else if (!strcmp(option, "OLDSKY")) amiga_video_use_old_sky(true);
 		else if (!strcmp(option, "OLDDRAW")) amiga_video_use_old_draw(true);
 		else if (!strcmp(option, "OLDGAME")) program_old_game = 1;
+		else if (!strcmp(option, "OLDVOICE")) multipcm_old_steady = true;    /* (steady effects voices as before PROF24) */
+		else if (!strcmp(option, "OLDLOOKUP")) assets_old_lookup = true;    /* (data lookups as before PROF24) */
 		else if (!strcmp(option, "SOUNDSKIP")) sound_skip = 3;
 		else if (!strcmp(option, "EXACTSOUND")) sound_skip = half_fx = 0;    /* (the sound bit-identical) */
 		else if (!strcmp(option, "FULLFX")) half_fx = 0;
@@ -540,7 +548,7 @@ static int run_game(int argc, char **argv)
 	}
 	if ((require_pcm22 && use_pcm16) || argc > 5 || (argc > 1 && strcmp(argv[1], "AGA") && strcmp(argv[1], "RTG") && strcmp(argv[1], "P96")))
 	{
-		fprintf(stderr, "Usage: OutRunners [AGA|RTG|P96] [assets-directory [benchmark-script [first-frame]]] [HALF] [FINE] [EAGER] [EXACTFADES] [MENUMIXER] [SIMPLESPRITES] [FRAMESTATE] [OLDZ80] [OLDPCM] [OLDROWS] [OLDSKY] [OLDDRAW] [OLDGAME] [SOUNDSKIP] [EXACTSOUND] [MORESKIP] [HALFFX|HALFFXSAFE|FULLFX] [ADAPTIVE|FIXEDPACE] [LIVE] [PCM22|PCM16] [AUDIOSTATS] [CHIMETRACE] [OPENINGTRACE] [FXGUARD] [MENU30|FIXEDMENU] [FX512] [AGC]\nDisplay check: OutRunners AGATEST or P96TEST\n");
+		fprintf(stderr, "Usage: OutRunners [AGA|RTG|P96] [assets-directory [benchmark-script [first-frame]]] [HIGH|MEDIUM|LOW] [HALF] [FINE] [EAGER] [EXACTFADES] [MENUMIXER] [SIMPLESPRITES] [FRAMESTATE] [OLDZ80] [OLDPCM] [OLDROWS] [OLDSKY] [OLDDRAW] [OLDGAME] [OLDVOICE] [OLDLOOKUP] [SOUNDSKIP] [EXACTSOUND] [MORESKIP] [HALFFX|HALFFXSAFE|FULLFX] [ADAPTIVE|FIXEDPACE] [LIVE] [PCM22|PCM16] [AUDIOSTATS] [CHIMETRACE] [OPENINGTRACE] [FXGUARD] [MENU30|FIXEDMENU] [FX512] [AGC]\nDisplay check: OutRunners AGATEST or P96TEST\n");
 		return 1;
 	}
 	if (argc > 1 && !strcmp(argv[1], "RTG")) display = AMIGA_RTG;

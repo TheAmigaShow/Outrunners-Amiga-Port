@@ -71,7 +71,8 @@ typedef struct
 	size_t bytes;
 	named_address *names;
 	size_t name_count;
-	uint16_t *pages;       /* for each 256-byte page the piece that holds all of it, plus 1; 0: search (find) */
+	uint16_t *pages;       /* for each 256-byte page how many pieces start at or before its first byte (find) */
+	uint16_t *whole;       /* for each 256-byte page the piece that holds all of it, plus 1; 0: none (PROF24) */
 	size_t page_count;
 	size_t pages_for;      /* the count of pieces the pages were made for */
 	size_t recent[4];      /* (pieces found before 'last', for find to try next; any value: checked) */
@@ -986,7 +987,9 @@ static void make_pages(data_region *region)
 	uint32_t end = 0;
 
 	free(region->pages);
+	free(region->whole);
 	region->pages = NULL;
+	region->whole = NULL;
 	region->page_count = 0;
 	region->pages_for = region->count;
 	for (size_t index = 0; index < region->count; index++)
@@ -1008,7 +1011,17 @@ static void make_pages(data_region *region)
 			index++;
 		region->pages[page] = (uint16_t)index;
 	}
+	if ((region->whole = calloc(region->page_count, sizeof *region->whole)) != NULL)
+		for (size_t index = 0; index < region->count; index++)
+		{
+			const uint32_t first = (region->pieces[index].address + 0xffu) >> 8;
+			const uint32_t end = (region->pieces[index].address + region->pieces[index].size) >> 8;
+			for (uint32_t page = first; page < end && page < region->page_count; page++)
+				region->whole[page] = (uint16_t)(index + 1);
+		}
 }
+
+bool assets_old_lookup;    /* (OLDLOOKUP: find without the pages wholly in one piece, as before PROF24) */
 
 /* The piece of 'region' holding 'address', or NULL: the last one found, the page table's, or the search's */
 static const uint8_t *find(data_region *region, uint32_t address)
@@ -1018,6 +1031,16 @@ static const uint8_t *find(data_region *region, uint32_t address)
 
 	if (region->last < region->count && address - pieces[region->last].address < pieces[region->last].size)
 		return pieces[region->last].data + (address - pieces[region->last].address);
+	/* (PROF24: a page wholly in one piece: that piece, in one step) */
+	if (region->whole && region->pages_for == region->count && (address >> 8) < region->page_count && !assets_old_lookup)
+	{
+		const unsigned whole = region->whole[address >> 8];
+		if (whole)
+		{
+			region->last = whole - 1;
+			return pieces[whole - 1].data + (address - pieces[whole - 1].address);
+		}
+	}
 	for (unsigned slot = 0; slot < 4; slot++)
 	{
 		const size_t index = region->recent[slot];

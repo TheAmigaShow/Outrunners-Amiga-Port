@@ -746,6 +746,104 @@ static void voice_ticks_compact(multipcm *chip, multipcm_compact *compact, int i
 }
 
 int multipcm_half_ticks;
+bool multipcm_old_steady;
+#ifdef MULTIPCM_COUNT_PATHS
+unsigned long multipcm_path_blocks[5], multipcm_why[16];    /* (host checks: steady, then the others by envelope state) */
+#endif    /* (OLDVOICE: steady voices through voice_ticks_compact, as before PROF24) */
+
+/* (PROF24) voice_ticks_compact for a steady voice: playing forwards, its total level at its target and its
+   envelope in decay 2. Nothing in the ticks can change those, so the loop keeps only the offset, the volume
+   and the LFOs' phases: the pan's two multipliers and the gain are worked out once, and a copy of the loop
+   is made for each pair of LFOs on or off (the car's engines have both). The same sums and the same state
+   after as voice_ticks_compact (prev_sample, which that path only ever sets to 0, is set to 0 when any
+   tick moved to another sample) */
+static bool steady(const multipcm_voice *voice)
+{
+	return !voice->reverse && voice->state == DECAY2 && (voice->total_level >> TL_SHIFT) == voice->dest_total_level;
+}
+
+static inline __attribute__((always_inline)) void steady_ticks(multipcm *chip, multipcm_compact *compact,
+	int index, const uint8_t *emits, int count, int32_t *left, int32_t *right, const bool vibrato, const bool tremolo)
+{
+	multipcm_voice *const voice = &chip->voices[index];
+	uint32_t offset = voice->offset;
+	int32_t volume = voice->volume;
+	const uint32_t start = voice->start, loop = voice->loop, end = voice->end, base_step = voice->step;
+	const uint32_t limit = end << TL_SHIFT, back = (end - loop) << TL_SHIFT;
+	const int32_t decay2_rate = voice->decay2_rate, gain = chip->category_gain[voice->category];
+	uint16_t pitch_phase = voice->pitch_lfo.phase, amplitude_phase = voice->amplitude_lfo.phase;
+	const uint16_t pitch_phase_step = (uint16_t)voice->pitch_lfo.phase_step;
+	const uint16_t amplitude_phase_step = (uint16_t)voice->amplitude_lfo.phase_step;
+	const int32_t *const pitch_table = voice->pitch_lfo.table, *const pitch_scale = voice->pitch_lfo.scale;
+	const int32_t *const amplitude_table = voice->amplitude_lfo.table, *const amplitude_scale = voice->amplitude_lfo.scale;
+	uint32_t vol = (voice->total_level >> TL_SHIFT) | (voice->pan << 7);
+	if (compact->arrange_stereo)
+		vol = (vol & 127) | ((uint32_t)pans[(start >> 5) & 7] << 7);
+	const int32_t left_pan = tables.left_pan[vol], right_pan = tables.right_pan[vol];
+	bool moved = false;
+	int output = 0;
+
+	for (int i = 0; i < count; ++i)
+	{
+		const uint32_t spos = offset >> TL_SHIFT;
+		int32_t sample = 0;
+		uint32_t step = base_step;
+		if (emits[i])
+			sample = compact_sample_at(chip, compact, start, loop, end, false, spos,
+				(int32_t)(offset & ((1 << TL_SHIFT) - 1)));
+		if (vibrato)
+		{
+			pitch_phase = (uint16_t)(pitch_phase + pitch_phase_step);
+			step = (step * (uint32_t)(pitch_scale[pitch_table[(pitch_phase >> LFO_SHIFT) & 0xff]] << (TL_SHIFT - LFO_SHIFT))) >> TL_SHIFT;
+		}
+		offset += step;
+		moved |= spos != (offset >> TL_SHIFT);
+		if (offset >= limit)
+			offset -= back;
+		if (tremolo)
+		{
+			amplitude_phase = (uint16_t)(amplitude_phase + amplitude_phase_step);
+			sample = (sample * (amplitude_scale[amplitude_table[(amplitude_phase >> LFO_SHIFT) & 0xff]] << (TL_SHIFT - LFO_SHIFT))) >> TL_SHIFT;
+		}
+		volume -= decay2_rate;
+		if (volume <= 0)
+			volume = 0;
+		if (emits[i])
+		{
+			sample = (sample * tables.linear_to_exp_volume[volume >> EG_SHIFT]) >> 10;
+			if (gain != 256)
+				sample = (sample * gain) >> 8;
+			left[output] += (left_pan * sample) >> TL_SHIFT;
+			right[output++] += (right_pan * sample) >> TL_SHIFT;
+		}
+	}
+	voice->offset = offset;
+	voice->volume = volume;
+	voice->pitch_lfo.phase = pitch_phase;
+	voice->amplitude_lfo.phase = amplitude_phase;
+	if (moved)
+		voice->prev_sample = 0;
+}
+
+/* (each its own function: in generate's body the loop's values would not all have registers) */
+#define STEADY(name, vibrato, tremolo) static __attribute__((noinline)) void name(multipcm *chip, multipcm_compact *compact, int index, 	const uint8_t *emits, int count, int32_t *left, int32_t *right) { 	steady_ticks(chip, compact, index, emits, count, left, right, vibrato, tremolo); }
+STEADY(steady_plain, false, false)
+STEADY(steady_vibrato, true, false)
+STEADY(steady_tremolo, false, true)
+STEADY(steady_both, true, true)
+
+static void voice_ticks_steady(multipcm *chip, multipcm_compact *compact, int index, const uint8_t *emits,
+	int count, int32_t *left, int32_t *right)
+{
+	const multipcm_voice *const voice = &chip->voices[index];
+	if (voice->vibrato)
+	{
+		if (voice->tremolo) steady_both(chip, compact, index, emits, count, left, right);
+		else steady_vibrato(chip, compact, index, emits, count, left, right);
+	}
+	else if (voice->tremolo) steady_tremolo(chip, compact, index, emits, count, left, right);
+	else steady_plain(chip, compact, index, emits, count, left, right);
+}
 
 /* (HALFFX: voice_ticks_compact two ticks at a time, for a voice with no vibrato or tremolo. A pair has one
    output at most: the outputs are two or three ticks apart) */
@@ -907,8 +1005,21 @@ static int generate(multipcm *chip, multipcm_compact *compact, int32_t *left, in
 				if (multipcm_half_ticks && !v->vibrato && !v->tremolo
 					&& (multipcm_half_ticks == 1 || !kept_whole(v->start)))
 					voice_ticks_half(chip, compact, index, emits, ticks, l, r);
+				else if (!multipcm_old_steady && steady(v))
+				{
+#ifdef MULTIPCM_COUNT_PATHS
+					multipcm_path_blocks[0]++;
+#endif
+					voice_ticks_steady(chip, compact, index, emits, ticks, l, r);
+				}
 				else
+				{
+#ifdef MULTIPCM_COUNT_PATHS
+					multipcm_path_blocks[1 + (v->state & 3)]++;
+					if (v->state == DECAY2) multipcm_why[(v->vibrato != 0) | (v->tremolo != 0) << 1 | v->reverse << 2 | ((v->total_level >> TL_SHIFT) != v->dest_total_level) << 3]++;
+#endif
 					voice_ticks_compact(chip, compact, index, emits, ticks, l, r);
+				}
 			}
 			else
 				voice_ticks(chip, compact, index, emits, ticks, l, r);
