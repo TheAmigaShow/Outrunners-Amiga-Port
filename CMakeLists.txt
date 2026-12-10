@@ -289,7 +289,13 @@ if(ORUNNERS_DECOMPILED AND ORUNNERS_SOUND_DECOMPILED)
 		# The Amiga's sound banks (sound/pcm22.bin and sound/music.ima), made on the player's computer from the
 		# player's ROM set with the game's assets (ports/amiga/maker): prepare_pcm22.py's and prepare_music.py's
 		# bytes without Python or FFmpeg. A command line
-		add_executable(orunners_amiga_maker ports/amiga/maker/main.c ports/amiga/render_music.c)
+		# (pcm_samples.txt into the maker as text: the samples' places and names)
+		file(READ ${CMAKE_SOURCE_DIR}/pcm_samples.txt ORUNNERS_PCM_SAMPLES HEX)
+		string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," ORUNNERS_PCM_SAMPLES "${ORUNNERS_PCM_SAMPLES}")
+		file(WRITE ${CMAKE_BINARY_DIR}/amiga_pcm_samples.c "const char amiga_pcm_samples[] = { ${ORUNNERS_PCM_SAMPLES} 0 };\n")
+		set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/pcm_samples.txt)
+		add_executable(orunners_amiga_maker ports/amiga/maker/main.c ports/amiga/render_music.c
+			${CMAKE_BINARY_DIR}/amiga_pcm_samples.c)
 		target_compile_definitions(orunners_amiga_maker PRIVATE ORUNNERS_AMIGA_MAKER)
 		target_link_libraries(orunners_amiga_maker PRIVATE orunners_game orunners_sound orunners_extract)
 		if(NOT MSVC)

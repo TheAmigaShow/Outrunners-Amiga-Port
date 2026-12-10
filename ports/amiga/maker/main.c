@@ -42,6 +42,9 @@
 int amiga_render_music(const char *assets, int command, const char *output, unsigned long long *length,
 	long long *loop);
 
+/* pcm_samples.txt (the samples' places and names only), from the build */
+extern const char amiga_pcm_samples[];
+
 static int waits;
 
 static int finish(int code)
@@ -106,19 +109,20 @@ static const char *write_pcm22(const char *assets)
 {
 	static uint8_t bank[GAME_PCM_SIZE / 2];
 	char path[PATH_SIZE], line[512];
+	const char *cursor = amiga_pcm_samples;
 	FILE *file;
 	int written;
 
-	/* (the samples' places and names: the list the extraction wrote) */
-	snprintf(path, sizeof(path), "%s/sound/samples/samples.txt", assets);
-	if (!(file = fopen(path, "r")))
-		return "sound/samples/samples.txt cannot be read";
+	/* (each sample filtered on its own: the named samples of pcm_samples.txt, not the extraction's two runs) */
 	memset(bank, 0xFF, sizeof(bank));
-	while (fgets(line, sizeof(line), file))
+	while (*cursor)
 	{
+		const size_t length = strcspn(cursor, "\n");
 		char first[64], second[64], name[400];
 		uint32_t address, size;
 
+		snprintf(line, sizeof(line), "%.*s", (int)length, cursor);
+		cursor += length + (cursor[length] != 0);
 		if (strchr(line, '#'))
 			*strchr(line, '#') = 0;
 		if (sscanf(line, "%63s %63s %399s", first, second, name) != 3 || !strcmp(first, "page") || !strcmp(first, "uses"))
@@ -126,13 +130,9 @@ static const char *write_pcm22(const char *assets)
 		address = (uint32_t)strtoul(first, NULL, 16);
 		size = (uint32_t)strtoul(second, NULL, 16);
 		if (!size || address >= GAME_PCM_SIZE || size > GAME_PCM_SIZE - address)
-		{
-			fclose(file);
-			return "sound/samples/samples.txt names a sample outside the chip";
-		}
+			return "pcm_samples.txt names a sample outside the chip";
 		half_rate(bank, game_pcm, address, size, strcmp(name, "tyres/off_road") ? 1.0 : off_road_gain);
 	}
-	fclose(file);
 	snprintf(path, sizeof(path), "%s/sound/pcm22.bin", assets);
 	if (!(file = fopen(path, "wb")))
 		return "sound/pcm22.bin cannot be written";

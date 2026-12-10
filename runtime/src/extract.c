@@ -645,6 +645,14 @@ static uint32_t fnv_add(uint32_t hash, const void *bytes, size_t size)
 	return hash;
 }
 
+/* (a number's four bytes low first, so that every machine's version is the same) */
+static uint32_t fnv_add32(uint32_t hash, uint32_t value)
+{
+	const uint8_t bytes[4] = { (uint8_t)value, (uint8_t)(value >> 8), (uint8_t)(value >> 16), (uint8_t)(value >> 24) };
+
+	return fnv_add(hash, bytes, sizeof(bytes));
+}
+
 uint32_t game_assets_version(void)
 {
 	static const struct
@@ -659,8 +667,8 @@ uint32_t game_assets_version(void)
 		{
 			const extract_piece *piece = &regions[region].pieces[index];
 
-			hash = fnv_add(hash, &piece->address, sizeof(piece->address));
-			hash = fnv_add(hash, &piece->size, sizeof(piece->size));
+			hash = fnv_add32(hash, piece->address);
+			hash = fnv_add32(hash, piece->size);
 			hash = fnv_add(hash, piece->name, strlen(piece->name) + 1);
 		}
 	return hash;
