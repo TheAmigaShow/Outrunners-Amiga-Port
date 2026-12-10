@@ -83,7 +83,8 @@ static uint64_t now(void)
 /* board cycles 'clocks' of the YM3438 (which runs on the Z80's clock) take, rounded up */
 static uint64_t fm_span(uint64_t clocks)
 {
-	return (clocks * S32_CPU_CLOCK + S32_SOUND_CLOCK - 1) / S32_SOUND_CLOCK;
+	_Static_assert(2 * S32_CPU_CLOCK == 5 * S32_SOUND_CLOCK, "Multi 32 board to Z80 clock ratio");
+	return clocks * 2 + (clocks + 1) / 2;    /* (clocks * 5 / 2, rounded up, with no 64-bit division) */
 }
 
 static void append(sample_buffer *buffer, int32_t first, int32_t second)

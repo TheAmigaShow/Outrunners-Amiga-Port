@@ -74,6 +74,8 @@ typedef struct
 	uint16_t *pages;       /* for each 256-byte page the piece that holds all of it, plus 1; 0: search (find) */
 	size_t page_count;
 	size_t pages_for;      /* the count of pieces the pages were made for */
+	size_t recent[4];      /* (pieces found before 'last', for find to try next; any value: checked) */
+	unsigned recent_next;
 } data_region;
 
 static data_region program = { .folder = "data" }, sound = { .folder = "sound/data" };
@@ -1016,6 +1018,16 @@ static const uint8_t *find(data_region *region, uint32_t address)
 
 	if (region->last < region->count && address - pieces[region->last].address < pieces[region->last].size)
 		return pieces[region->last].data + (address - pieces[region->last].address);
+	for (unsigned slot = 0; slot < 4; slot++)
+	{
+		const size_t index = region->recent[slot];
+		if (index < region->count && address - pieces[index].address < pieces[index].size)
+		{
+			region->recent[slot] = region->last;
+			region->last = index;
+			return pieces[index].data + (address - pieces[index].address);
+		}
+	}
 	if (region->pages_for != region->count)
 		make_pages(region);
 	if ((address >> 8) < region->page_count)
@@ -1030,6 +1042,7 @@ static const uint8_t *find(data_region *region, uint32_t address)
 	}
 	else if ((found = search(region, address)) == region->count)
 		return NULL;
+	region->recent[region->recent_next++ & 3] = region->last;
 	region->last = found;
 	return pieces[found].data + (address - pieces[found].address);
 }
@@ -1105,7 +1118,17 @@ static int compare_places(const void *a, const void *b)
 
 int program_data_address(const void *pointer, uint32_t *address)
 {
+	static const piece *last_found;    /* (the piece found before, tried first) */
 	size_t low = 0, high = program.count;
+
+	if (last_found && by_place_count == program.count
+		&& (uintptr_t)pointer - (uintptr_t)last_found->data <= last_found->size
+		&& (uintptr_t)pointer >= (uintptr_t)last_found->data)
+	{
+		/* (just past a piece's end is its, as below; no other piece's data starts there) */
+		*address = last_found->address + (uint32_t)((uintptr_t)pointer - (uintptr_t)last_found->data);
+		return 1;
+	}
 
 	if (by_place_count != program.count)
 	{
@@ -1130,6 +1153,7 @@ int program_data_address(const void *pointer, uint32_t *address)
 	}
 	if (low == 0 || (uintptr_t)pointer - (uintptr_t)by_place[low - 1]->data > by_place[low - 1]->size)
 		return 0;    /* (just past a piece's end is its: each piece has a byte more than its data, no other's) */
+	last_found = by_place[low - 1];
 	*address = by_place[low - 1]->address + (uint32_t)((uintptr_t)pointer - (uintptr_t)by_place[low - 1]->data);
 	return 1;
 }

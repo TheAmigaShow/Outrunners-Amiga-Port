@@ -1475,6 +1475,27 @@ void stop_flagged_voices(void)
 	uint8_t saved_flags = 0, saved_voices_left = 0;
 	uint16_t saved_voice_field = 0;
 
+	/* (port: no voice flagged, nothing for the blocks to see to on the way, as is the usual case: the
+	   loop's time at once, as its 50 blocks would give it, 27 + 24 * 41 + 23 * 5 + 10 cycles (the last block
+	   the return's), 3 + 24 * 5 + 1 fetches) */
+	if (!sound_z80.attention && sound_z80.clock + 1136u <= sound_next_timer_z80)
+	{
+		uint8_t any = 0;
+		for (unsigned n = 0; n < 0x18u; n++)
+			any |= VOICE(VOICE_ADDRESS(n))->flags;
+		if (!(any & 1u))
+		{
+#ifdef ORUNNERS_PROFILE
+			sound_profile_blocks += 50;
+#endif
+			sound_z80.block_clock = sound_z80.clock + 1136u - 10u;
+			sound_z80.clock += 1136u;
+			sound_z80.block_refresh = sound_z80.refresh + 123u;
+			sound_z80.refresh += 124u;
+			return;
+		}
+	}
+
 	z80_block(27, 3);
 	voice_field = VOICE_ADDRESS(0);
 	voice_size = 9u;
