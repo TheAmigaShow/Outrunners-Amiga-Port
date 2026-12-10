@@ -18,6 +18,7 @@ void amiga_video_request_double(bool enabled);
 void amiga_video_use_c_mixer(bool enabled);
 void amiga_video_use_old_rows(bool enabled);
 void amiga_video_use_old_sky(bool enabled);
+void amiga_video_use_old_draw(bool enabled);    /* (OLDDRAW: the sprite rows and road runs as in PROF20) */
 /* (profiling builds, SAMPLE: where the game's task is, a thousand times a second; sampler.c) */
 bool amiga_sampler_start(void);
 void amiga_sampler_stop(const char *path);

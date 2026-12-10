@@ -69,6 +69,15 @@ static bool old_rows = false;
 /* OLDSKY: the scenery drawn from its tiles wherever the road shows it (PROF14 and before), in place of
    PROF15's lines of it kept in colour from frame to frame (sky_line) */
 static bool old_sky = false;
+/* OLDDRAW: the sprite rows of direct_sprite_row with the pen's shift worked out by a multiply for both
+   widths, and the road's runs with no sprite pixels found pair by pair (PROF20 and before), in place of
+   PROF21's: a version of the row for each width (shifts), and the runs found eight pixels at a time */
+static bool old_draw = false;
+
+void amiga_video_use_old_draw(bool enabled)
+{
+	old_draw = enabled;
+}
 
 void amiga_video_use_old_sky(bool enabled)
 {
@@ -1412,8 +1421,9 @@ static void draw_sprite_row(const sprite_drawing *sprite, bool from_ram, uint32_
 /* Direct ROM colours, with no shadow or exclusion window. Phase counts source
    pixels in 16.16 from the original, unclipped edge. A terminator still applies
    when clipping or minification skips every pixel of the word that contains it. */
-static void direct_sprite_row(uint16_t *dst, uint32_t bank, uint32_t address, int x, int end,
-	int dx, uint32_t phase, uint32_t step, int bits, int end_pen, int color, const uint16_t *lookup)
+static inline __attribute__((always_inline)) void direct_sprite_row_of(uint16_t *dst, uint32_t bank,
+	uint32_t address, int x, int end, int dx, uint32_t phase, uint32_t step, int bits, int end_pen, int color,
+	const uint16_t *lookup)
 {
 	const int per_word = bits == 8 ? 4 : 8;     /* 32 / bits, bits is 4 or 8 */
 	const int mask = (1 << bits) - 1;
@@ -1436,7 +1446,7 @@ static void direct_sprite_row(uint16_t *dst, uint32_t bank, uint32_t address, in
 		while (phase < limit && x != end)
 		{
 			const int pos = (phase >> 16) & (per_word - 1);
-			const int pen = (word >> ((per_word - 1 - pos) * bits)) & mask;
+			const int pen = (word >> ((per_word - 1 - pos) << (bits == 8 ? 3 : 2))) & mask;
 			if (lookup)
 			{
 				/* (an indirect pen: 0 is skipped inside a word, the end pen at its edges) */
@@ -1454,6 +1464,25 @@ static void direct_sprite_row(uint16_t *dst, uint32_t bank, uint32_t address, in
 		if (end_pen && (word & mask) == (unsigned)end_pen)
 			break;
 	}
+}
+
+/* (OLDDRAW: one row for both widths, its shift by the width at run time) */
+static __attribute__((noinline)) void direct_sprite_row_any(uint16_t *dst, uint32_t bank, uint32_t address,
+	int x, int end, int dx, uint32_t phase, uint32_t step, int bits, int end_pen, int color, const uint16_t *lookup)
+{
+	direct_sprite_row_of(dst, bank, address, x, end, dx, phase, step, bits, end_pen, color, lookup);
+}
+
+/* (PROF21: a row for each width, the pen's place a constant shift) */
+static void direct_sprite_row(uint16_t *dst, uint32_t bank, uint32_t address, int x, int end,
+	int dx, uint32_t phase, uint32_t step, int bits, int end_pen, int color, const uint16_t *lookup)
+{
+	if (old_draw)
+		direct_sprite_row_any(dst, bank, address, x, end, dx, phase, step, bits, end_pen, color, lookup);
+	else if (bits == 8)
+		direct_sprite_row_of(dst, bank, address, x, end, dx, phase, step, 8, end_pen, color, lookup);
+	else
+		direct_sprite_row_of(dst, bank, address, x, end, dx, phase, step, 4, end_pen, color, lookup);
 }
 
 /* Four bounded slots for immutable 4-bit ROM artwork. Decode rows on demand;
@@ -3525,6 +3554,18 @@ static void direct_spans(road_strip *strips, sky_strip *skies, sprite_color *col
 	while (x < 320)
 	{
 		int first = x;
+		if (!old_draw)
+			while (x <= 312)    /* (PROF21: eight pixels at a time while none of them has a sprite's) */
+			{
+				uint32_t a, b, c, d;
+				memcpy(&a, sprites + x, 4);
+				memcpy(&b, sprites + x + 2, 4);
+				memcpy(&c, sprites + x + 4, 4);
+				memcpy(&d, sprites + x + 6, 4);
+				if ((a & b & c & d) != 0xffffffffu)
+					break;
+				x += 8;
+			}
 		while (x < 320 && (sprites[x] & sprites[x + 1]) == 0xffff) x += 2;
 		if (x != first && out16 && groups && (shade || native_scale))
 			road_tiles(groups, road, sky, sky_row, row, out16, first, x,
@@ -4130,7 +4171,9 @@ void s32_video_init_graphics(const s32_graphics *graphics)
 /* A word of the sprite chips' image s32_video_init was given */
 static uint32_t image_sprite_word(uint32_t place)
 {
-	return big_endian_word(&video.sprite_rom[(size_t)(place % video.sprite_rom_words) * 4]);
+	/* (the division only past the image's end: a word of it is the usual case) */
+	const uint32_t at = place < video.sprite_rom_words ? place : place % video.sprite_rom_words;
+	return big_endian_word(&video.sprite_rom[(size_t)at * 4]);
 }
 
 void s32_video_init(const uint8_t *tiles, size_t tiles_size, const uint8_t *sprites, size_t sprites_size)

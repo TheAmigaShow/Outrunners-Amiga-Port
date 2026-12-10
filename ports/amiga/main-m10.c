@@ -177,7 +177,7 @@ static bool skip_race_draw(enum audio_scene scene, bool can_skip)
    memory's speed; and (PROF12, without sprites) the rows' setup alone, the rows with no road, and those
    with road. */
 static bool mix_bench;
-static bool sampling;    /* (SAMPLE: sampler.c, written to P20-SAMPLES.bin) */
+static bool sampling;    /* (SAMPLE: sampler.c, written to P21-SAMPLES.bin) */
 #ifdef ORUNNERS_PROFILE
 static void run_mix_bench(void)
 {
@@ -744,6 +744,7 @@ static int run_game(int argc, char **argv)
 		else if (!strcmp(option, "OLDPCM")) old_pcm = true;
 		else if (!strcmp(option, "OLDROWS")) amiga_video_use_old_rows(true);
 		else if (!strcmp(option, "OLDSKY")) amiga_video_use_old_sky(true);
+		else if (!strcmp(option, "OLDDRAW")) amiga_video_use_old_draw(true);
 		else if (!strcmp(option, "OLDGAME")) program_old_game = 1;
 		else if (!strcmp(option, "SOUNDSKIP")) sound_skip = 3;
 		else if (!strcmp(option, "EXACTSOUND")) sound_skip = half_fx = 0;    /* (the sound bit-identical) */
@@ -774,7 +775,7 @@ static int run_game(int argc, char **argv)
 	}
 	if ((require_pcm22 && use_pcm16) || argc > 5 || (argc > 1 && strcmp(argv[1], "AGA") && strcmp(argv[1], "RTG") && strcmp(argv[1], "P96")))
 	{
-		fprintf(stderr, "Usage: OutRunners [AGA|RTG|P96] [assets-directory [benchmark-script [first-frame]]] [HALF] [FINE] [EAGER] [EXACTFADES] [MENUMIXER] [SIMPLESPRITES] [FRAMESTATE] [OLDZ80] [OLDPCM] [OLDROWS] [OLDSKY] [OLDGAME] [SOUNDSKIP] [EXACTSOUND] [MORESKIP] [HALFFX|HALFFXSAFE|FULLFX] [MIXBENCH] [SAMPLE] [ADAPTIVE|FIXEDPACE] [LIVE] [PCM22|PCM16] [AUDIOSTATS] [CHIMETRACE] [OPENINGTRACE] [FXGUARD] [MENU30|FIXEDMENU] [FX512] [AGC] [TICKSOUND]\nDisplay check: OutRunners AGATEST or P96TEST\n");
+		fprintf(stderr, "Usage: OutRunners [AGA|RTG|P96] [assets-directory [benchmark-script [first-frame]]] [HALF] [FINE] [EAGER] [EXACTFADES] [MENUMIXER] [SIMPLESPRITES] [FRAMESTATE] [OLDZ80] [OLDPCM] [OLDROWS] [OLDSKY] [OLDDRAW] [OLDGAME] [SOUNDSKIP] [EXACTSOUND] [MORESKIP] [HALFFX|HALFFXSAFE|FULLFX] [MIXBENCH] [SAMPLE] [ADAPTIVE|FIXEDPACE] [LIVE] [PCM22|PCM16] [AUDIOSTATS] [CHIMETRACE] [OPENINGTRACE] [FXGUARD] [MENU30|FIXEDMENU] [FX512] [AGC] [TICKSOUND]\nDisplay check: OutRunners AGATEST or P96TEST\n");
 		return 1;
 	}
 	if (argc > 1 && !strcmp(argv[1], "RTG")) display = AMIGA_RTG;
@@ -952,7 +953,7 @@ static int run_game(int argc, char **argv)
 #endif
 		program_run();
 #ifdef ORUNNERS_PROFILE
-		if (sampling) amiga_sampler_stop("P20-SAMPLES.bin");
+		if (sampling) amiga_sampler_stop("P21-SAMPLES.bin");
 		profile_display = amiga_display_describe();
 #endif
 		if (audio_stats) play_end = ticks();

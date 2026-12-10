@@ -147,6 +147,7 @@ int main(int argc, char **argv)
 #endif
 #ifdef HAVE_OLD_ROWS
 	if (getenv("OLD_ROWS")) old_rows = true;    /* (OLDROWS: the rows as PROF12 drew them) */
+	if (getenv("OLD_DRAW")) old_draw = true;    /* (OLDDRAW: sprite rows and road runs as in PROF20) */
 	if (getenv("OLD_SKY")) old_sky = true;    /* (OLDSKY: the scenery from its tiles every time) */
 	if (getenv("OLD_GAME")) program_old_game = 1;    /* (OLDGAME: PROF15's ROM copies and string moves) */
 #endif
