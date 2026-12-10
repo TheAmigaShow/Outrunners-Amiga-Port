@@ -745,6 +745,123 @@ static void voice_ticks_compact(multipcm *chip, multipcm_compact *compact, int i
 	voice->reverse = reverse;
 }
 
+int multipcm_half_ticks;
+
+/* (HALFFX: voice_ticks_compact two ticks at a time, for a voice with no vibrato or tremolo. A pair has one
+   output at most: the outputs are two or three ticks apart) */
+static void voice_ticks_half(multipcm *chip, multipcm_compact *compact, int index, const uint8_t *emits,
+	int count, int32_t *left, int32_t *right)
+{
+	multipcm_voice *const voice = &chip->voices[index];
+	uint32_t offset = voice->offset, total_level = voice->total_level;
+	int32_t volume = voice->volume;
+	uint8_t state = voice->state;
+	bool reverse = voice->reverse, playing = true;
+	const uint32_t start = voice->start, loop = voice->loop, end = voice->end, step = voice->step;
+	const uint32_t dest_total_level = voice->dest_total_level, pan = voice->pan << 7;
+	const int32_t total_level_step = voice->total_level_step, gain = chip->category_gain[voice->category];
+	const int32_t attack_rate = voice->attack_rate, decay1_rate = voice->decay1_rate, decay2_rate = voice->decay2_rate;
+	const int32_t release_rate = voice->release_rate, decay_level = voice->decay_level;
+	const bool arrange = compact->arrange_stereo;
+	const uint32_t arranged_pan = (uint32_t)pans[(start >> 5) & 7] << 7;
+	const uint32_t end_offset = end << TL_SHIFT, loop_length = (end - loop) << TL_SHIFT;
+	int output = 0;
+
+	for (int i = 0; i < count; i += 2)
+	{
+		const int ticks = count - i > 1 ? 2 : 1;
+		const bool emit = emits[i] || (ticks == 2 && emits[i + 1]);
+		uint32_t vol = (total_level >> TL_SHIFT) | pan;
+		int32_t sample = 0, envelope;
+
+		if (emit)
+		{
+			uint32_t spos = offset >> TL_SHIFT;
+			if (reverse)
+				spos = end - spos - 1;
+			sample = compact_sample_at(chip, compact, start, loop, end, reverse, spos,
+				(int32_t)(offset & ((1 << TL_SHIFT) - 1)));
+		}
+		offset += step * (uint32_t)ticks;
+		if (offset >= end_offset)
+		{
+			/* (as the chip's own, once a tick: a voice whose loop is empty stays at its end) */
+			offset -= loop_length;
+			if (ticks == 2 && loop_length && offset >= end_offset)
+				offset -= loop_length;
+			reverse = false;
+		}
+		for (int t = 0; t < ticks; t++)
+			if ((total_level >> TL_SHIFT) != dest_total_level)
+				total_level += (uint32_t)total_level_step;
+		switch (state)
+		{
+			case ATTACK:
+				for (int t = 0; t < ticks && state == ATTACK; t++)
+				{
+					volume += (int32_t)(((int64_t)((0x817 << (EG_SHIFT - 1)) - volume) * attack_rate) >> 24);
+					if (volume >= (0x3ff << EG_SHIFT))
+					{
+						state = DECAY1;
+						if (decay1_rate >= (0x400 << EG_SHIFT))
+							state = DECAY2;
+						volume = 0x3ff << EG_SHIFT;
+					}
+				}
+				break;
+			case DECAY1:
+				volume -= decay1_rate * ticks;
+				if (volume <= 0)
+					volume = 0;
+				if (volume >> (EG_SHIFT + 6) <= decay_level)
+					state = DECAY2;
+				break;
+			case DECAY2:
+				volume -= decay2_rate * ticks;
+				if (volume <= 0)
+					volume = 0;
+				break;
+			case RELEASE:
+				volume -= release_rate * ticks;
+				if (volume <= 0)
+				{
+					volume = 0;
+					set_playing(chip, index, false);
+					playing = false;
+				}
+				break;
+			default:
+				break;
+		}
+		envelope = state <= RELEASE ? tables.linear_to_exp_volume[volume >> EG_SHIFT] : 1 << TL_SHIFT;
+		if (emit)
+		{
+			sample = (sample * envelope) >> 10;
+			if (arrange)
+				vol = (vol & 127) | arranged_pan;
+			if (gain != 256)
+				sample = (sample * gain) >> 8;
+			left[output] += (tables.left_pan[vol] * sample) >> TL_SHIFT;
+			right[output++] += (tables.right_pan[vol] * sample) >> TL_SHIFT;
+		}
+		if (!playing)
+			break;
+	}
+	voice->offset = offset;
+	voice->total_level = total_level;
+	voice->volume = volume;
+	voice->prev_sample = 0;
+	voice->state = state;
+	voice->reverse = reverse;
+}
+
+/* (HALFFX 2: the car's samples, engines and tyres, lie below 0x026119; the speech from 0x0AAE1E to 0x0E8555
+   and 0x0FB53F to 0x0FFF6E, an effect or two among it kept so too) */
+static bool kept_whole(uint32_t start)
+{
+	return start < 0x026119u || (start >= 0x0AAE1Eu && start < 0x0E8555u) || (start >= 0x0FB53Fu && start < 0x0FFF6Eu);
+}
+
 static int generate(multipcm *chip, multipcm_compact *compact, int32_t *left, int32_t *right, int count)
 {
 	int output = 0;
@@ -775,7 +892,14 @@ static int generate(multipcm *chip, multipcm_compact *compact, int32_t *left, in
 		/* (a voice whose release ends takes itself off the list, keeping its own link to the next) */
 		for (int index = chip->next_active[MULTIPCM_VOICES]; index != MULTIPCM_VOICES; index = chip->next_active[index])
 			if (compact && !(chip->voices[index].format & 4) && !chip->voices[index].reverb && !multipcm_old_loop)
-				voice_ticks_compact(chip, compact, index, emits, ticks, l, r);
+			{
+				const multipcm_voice *const v = &chip->voices[index];
+				if (multipcm_half_ticks && !v->vibrato && !v->tremolo
+					&& (multipcm_half_ticks == 1 || !kept_whole(v->start)))
+					voice_ticks_half(chip, compact, index, emits, ticks, l, r);
+				else
+					voice_ticks_compact(chip, compact, index, emits, ticks, l, r);
+			}
 			else
 				voice_ticks(chip, compact, index, emits, ticks, l, r);
 		if (!compact)

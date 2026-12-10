@@ -121,6 +121,10 @@ typedef struct multipcm_compact
 } multipcm_compact;
 
 extern bool multipcm_old_loop;    /* (port: the voices' first loop, voice_ticks, for all; to compare) */
+/* (port, HALFFX: a trial, not the chip's sound: voices run two of the chip's ticks at a time, their envelopes
+   in steps of two, each sample read at the pair's first tick. 0: off (the chip's own), 1: every voice,
+   2: all but the car's (engine, tyres) and the speech) */
+extern int multipcm_half_ticks;
 
 int multipcm_generate_compact(multipcm *chip, multipcm_compact *compact,
 	int32_t *left, int32_t *right, int native_ticks);

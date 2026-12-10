@@ -98,11 +98,32 @@ static void append(sample_buffer *buffer, int32_t first, int32_t second)
 	buffer->data[buffer->count++] = second;
 }
 
+/* The samples due by board time 'time', of a chip that has made 'made' of them, 'period' board cycles each:
+   ceil(time / period), and 'made' itself while time has not passed them (the usual case) with no 64-bit
+   division: the times are by shifts, and what is left over fits 32 bits (else the division as it was) */
+static inline uint64_t times_period(uint64_t value, unsigned period)
+{
+	return period == 360u ? (value << 8) + (value << 6) + (value << 5) + (value << 3)
+		: period == 448u ? (value << 8) + (value << 7) + (value << 6) : value * period;
+}
+
+static inline uint64_t samples_due(uint64_t time, uint64_t made, unsigned period)
+{
+	const uint64_t reached = times_period(made, period);
+	if (time <= reached)
+		return made;
+	const uint64_t beyond = time - reached;
+	if (beyond < 0x80000000u)
+		return made + ((uint32_t)beyond + period - 1u) / period;
+	return (time + period - 1) / period;
+}
+
 /* ---- the YM3438 ---- */
 
 static void fm_catch_up(uint64_t time)
 {
-	const uint64_t due = (time + FM_PERIOD - 1) / FM_PERIOD;
+	_Static_assert(FM_PERIOD == 360u && PCM_PERIOD == 448u, "the chips' sample periods (samples_due)");
+	const uint64_t due = samples_due(time, sound.fm_samples, FM_PERIOD);
 	int32_t out[2];
 
 	if (pcm_playback)
@@ -201,7 +222,7 @@ static void fm_write(int offset, uint8_t data)
 
 static void pcm_catch_up(uint64_t time)
 {
-	const uint64_t due = (time + PCM_PERIOD - 1) / PCM_PERIOD;
+	const uint64_t due = samples_due(time, sound.pcm_samples, PCM_PERIOD);
 	int32_t first[256];
 	int32_t second[256];
 
