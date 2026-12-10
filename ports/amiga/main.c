@@ -505,11 +505,11 @@ static int run_game(int argc, char **argv)
 		const char *option = argv[argc - 1];
 		if (!strcmp(option, "HALF")) half = true;
 		/* (the detail presets, PROF24: HIGH the exact picture, as with none; MEDIUM the simpler big sprites
-		   and thinned rows of objects while racing (SIMPLESPRITES); LOW those and 2x2 pixels (HALF). The sound
+		   and thinned rows of objects while racing (SIMPLESPRITES); LOW those and 2x2 pixels (DOUBLE). The sound
 		   is the standard in all three: EXACTSOUND, FULLFX still apply with them) */
 		else if (!strcmp(option, "HIGH")) ;
 		else if (!strcmp(option, "MEDIUM")) simple_sprites = true;
-		else if (!strcmp(option, "LOW")) half = simple_sprites = true;
+		else if (!strcmp(option, "LOW")) { simple_sprites = true; amiga_video_request_double(true); }    /* (2x2: DOUBLE; not HALF, PROF24's mistake) */
 		else if (!strcmp(option, "ADAPTIVE")) adaptive_pacing = true;
 		else if (!strcmp(option, "FIXEDPACE")) adaptive_pacing = false;
 		else if (!strcmp(option, "FINE")) pair_scenery = false;
