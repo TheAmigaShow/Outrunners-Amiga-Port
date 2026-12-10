@@ -25,6 +25,20 @@ void amiga_sampler_stop(const char *path);
 bool amiga_video_c_mixer(void);
 bool amiga_video_frame_double(void);
 void amiga_display_close(void);
+void amiga_display_set_mode(uint32_t mode);    /* (PROF26: the settings' screen mode; 0xffffffff automatic) */
+
+/* PROF26: the settings window (settings.c) and its saved settings, ENV(ARC):OutRunners060.prefs */
+enum { AMIGA_DETAIL_HIGH, AMIGA_DETAIL_MEDIUM, AMIGA_DETAIL_LOW };
+typedef struct {
+	int detail;
+	bool pixels_double, sound_skip, half_fx, exact_sound, adaptive;
+	uint32_t mode;
+} amiga_settings;
+void amiga_settings_defaults(amiga_settings *s);
+bool amiga_settings_load(amiga_settings *s);
+bool amiga_settings_save(const amiga_settings *s);
+bool amiga_settings_shift_held(void);
+bool amiga_settings_window(amiga_settings *s);
 bool amiga_display_frame(const uint32_t *pixels);
 bool amiga_display_events(bool keys[128]);
 

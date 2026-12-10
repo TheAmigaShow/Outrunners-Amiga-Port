@@ -36,6 +36,55 @@ static struct Window *window;
 enum { POINTER_BYTES = 6 * sizeof(UWORD) };
 static UWORD *blank_pointer;
 static unsigned rtg_left, rtg_top;
+/* PROF26: the screen mode the settings chose (INVALID_ID: the smallest that fits, as before), and the
+   whole-number scale the game's picture is shown at in it (the interim 'Scaled' picture: each pixel a
+   scale x scale block; real hi-res drawing comes later) */
+static ULONG chosen_mode = INVALID_ID;
+static unsigned picture_scale = 1, picture_width = WIDTH, picture_height = S32_VIDEO_HEIGHT;
+static uint16_t *scaled_pixels;    /* (P96 at a scale above 1: the picture expanded, then written) */
+static size_t scaled_bytes;
+
+void amiga_display_set_mode(uint32_t mode)
+{
+	chosen_mode = mode;
+}
+
+/* The largest whole number the picture fits a width x height screen at, 1 at least */
+static unsigned fitting_scale(unsigned width, unsigned height)
+{
+	if (chosen_mode == INVALID_ID) return 1;    /* (automatic: centred at 1x, as before PROF26) */
+	unsigned scale = width / picture_width;
+	if (height / picture_height < scale) scale = height / picture_height;
+	return scale ? scale : 1;
+}
+
+/* Expand the picture (picture_width x picture_height, packed) by picture_scale into dst, pitch bytes a row */
+static void expand_picture(const uint16_t *src, uint8_t *dst, size_t pitch)
+{
+	const unsigned scale = picture_scale, out_width = picture_width * scale;
+	for (unsigned y = 0; y < picture_height; y++, src += picture_width)
+	{
+		if (scale == 2)
+		{
+			uint32_t *pair = (uint32_t *)dst;
+			for (unsigned x = 0; x < picture_width; x++)
+			{
+				const uint32_t p = src[x];
+				pair[x] = p << 16 | p;
+			}
+		}
+		else
+		{
+			uint16_t *row = (uint16_t *)dst;
+			for (unsigned x = 0; x < picture_width; x++)
+				for (unsigned k = 0; k < scale; k++)
+					*row++ = src[x];
+		}
+		for (unsigned k = 1; k < scale; k++)
+			memcpy(dst + k * pitch, dst, out_width * 2);
+		dst += scale * pitch;
+	}
+}
 static struct BitMap bitmaps[2];
 static struct ScreenBuffer *screen_buffers[2];
 static struct MsgPort *safe_port;
@@ -211,6 +260,15 @@ static const char *open_picasso96(void)
 		}
 	}
 	p96FreeModeList(list);
+	if (chosen_mode != INVALID_ID && p96GetModeIDAttr(chosen_mode, P96IDA_ISP96) &&
+		p96GetModeIDAttr(chosen_mode, P96IDA_DEPTH) == 16 &&
+		p96GetModeIDAttr(chosen_mode, P96IDA_WIDTH) >= (ULONG)picture_width &&
+		p96GetModeIDAttr(chosen_mode, P96IDA_HEIGHT) >= (ULONG)picture_height)
+	{
+		mode = chosen_mode;
+		width = p96GetModeIDAttr(mode, P96IDA_WIDTH);
+		height = p96GetModeIDAttr(mode, P96IDA_HEIGHT);
+	}
 	if (mode == INVALID_ID) return "Picasso96 has no 16-bit screen mode of at least 320x256";
 	LONG code = 0;
 	struct TagItem tags[] = {
@@ -237,7 +295,8 @@ static const char *open_picasso96(void)
 			p96_frame.RGBFormat = RGBFB_R5G6B5;
 			break;
 	}
-	p96_frame.BytesPerRow = WIDTH * sizeof(*rtg_pixels);
+	if (mode == chosen_mode) picture_scale = fitting_scale(width, height);
+	p96_frame.BytesPerRow = picture_width * picture_scale * sizeof(*rtg_pixels);
 	return NULL;
 }
 
@@ -276,8 +335,12 @@ const char *amiga_display_open(enum amiga_display_mode requested)
 		CyberGfxBase = OpenLibrary("cybergraphics.library", 41);
 		if (!CyberGfxBase)
 			return p96_error;
-		mode = BestCModeIDTags(CYBRBIDTG_NominalWidth, WIDTH, CYBRBIDTG_NominalHeight, HEIGHT,
-			CYBRBIDTG_Depth, 16, TAG_DONE);
+		if (chosen_mode != INVALID_ID && IsCyberModeID(chosen_mode) &&
+			GetCyberIDAttr(CYBRIDATTR_DEPTH, chosen_mode) == 16)
+			mode = chosen_mode;
+		else
+			mode = BestCModeIDTags(CYBRBIDTG_NominalWidth, WIDTH, CYBRBIDTG_NominalHeight, HEIGHT,
+				CYBRBIDTG_Depth, 16, TAG_DONE);
 		if (mode == INVALID_ID || !IsCyberModeID(mode))
 			return "No 16-bit CyberGraphX screen mode available";
 	}
@@ -289,13 +352,25 @@ const char *amiga_display_open(enum amiga_display_mode requested)
 	else if (!screen)
 	{
 		LONG code;
-		screen = open_screen(true, mode, &code, NULL);
+		if (mode == chosen_mode)
+		{
+			struct TagItem tags[] = {
+				{SA_DisplayID, mode}, {SA_Width, GetCyberIDAttr(CYBRIDATTR_WIDTH, mode)},
+				{SA_Height, GetCyberIDAttr(CYBRIDATTR_HEIGHT, mode)}, {SA_Depth, 16}, {SA_Type, CUSTOMSCREEN},
+				{SA_ShowTitle, FALSE}, {SA_Quiet, TRUE}, {SA_ErrorCode, (ULONG)&code}, {TAG_DONE, 0}
+			};
+			code = 0;
+			screen = OpenScreenTagList(NULL, tags);
+		}
+		else
+			screen = open_screen(true, mode, &code, NULL);
 		if (!screen) return screen_error(code, mode);
+		if (mode == chosen_mode) picture_scale = fitting_scale(screen->Width, screen->Height);
 	}
 	if (rtg)
 	{
-		rtg_left = (screen->Width - WIDTH) / 2;
-		rtg_top = (screen->Height - HEIGHT) / 2 + TOP;
+		rtg_left = (screen->Width - picture_width * picture_scale) / 2;
+		rtg_top = (screen->Height - picture_height * picture_scale) / 2;
 		if (!P96Base)
 		{
 			switch (GetCyberMapAttr(screen->RastPort.BitMap, CYBRMATTR_PIXFMT))
@@ -309,8 +384,15 @@ const char *amiga_display_open(enum amiga_display_mode requested)
 		if (output_format != S32_RGB332)
 		{
 			rtg_pixels = AllocMem(WIDTH * S32_VIDEO_HEIGHT * 2, MEMF_FAST | MEMF_CLEAR);
-			if (!rtg_pixels) return "Could not allocate the RTG framebuffer in Fast RAM";
+				if (!rtg_pixels) return "Could not allocate the RTG framebuffer in Fast RAM";
 			p96_frame.Memory = rtg_pixels;
+			if (P96Base && picture_scale > 1)
+			{
+				scaled_bytes = (size_t)picture_width * picture_scale * picture_height * picture_scale * 2;
+				scaled_pixels = AllocMem(scaled_bytes, MEMF_FAST);
+				if (!scaled_pixels) return "Could not allocate the scaled RTG picture in Fast RAM";
+				p96_frame.Memory = scaled_pixels;
+			}
 		}
 	}
 	blank_pointer = AllocMem(POINTER_BYTES, MEMF_CHIP | MEMF_CLEAR);
@@ -373,7 +455,10 @@ bool amiga_display_frame(const uint32_t *pixels)
 {
 	if (P96Base)
 	{
-		p96WritePixelArray(&p96_frame, 0, 0, window->RPort, rtg_left, rtg_top, WIDTH, S32_VIDEO_HEIGHT);
+		if (scaled_pixels)
+			expand_picture(rtg_pixels, (uint8_t *)scaled_pixels, p96_frame.BytesPerRow);
+		p96WritePixelArray(&p96_frame, 0, 0, window->RPort, rtg_left, rtg_top,
+			picture_width * picture_scale, picture_height * picture_scale);
 		return true;
 	}
 	if (use_rtg)
@@ -385,12 +470,15 @@ bool amiga_display_frame(const uint32_t *pixels)
 			APTR lock = LockBitMapTags(screen->RastPort.BitMap, LBMI_BASEADDRESS, (ULONG)&base,
 				LBMI_BYTESPERROW, (ULONG)&pitch, TAG_DONE);
 			if (!lock) return false;
-			for (int y = 0; y < S32_VIDEO_HEIGHT; y++)
-			{
-				uint16_t *dst = (uint16_t *)(base + (rtg_top + y) * pitch) + rtg_left;
-				const uint16_t *src = rtg_pixels + y * WIDTH;
-				memcpy(dst, src, WIDTH * 2);
-			}
+				if (picture_scale > 1)
+				expand_picture(rtg_pixels, base + rtg_top * pitch + rtg_left * 2, pitch);
+			else
+				for (int y = 0; y < S32_VIDEO_HEIGHT; y++)
+				{
+					uint16_t *dst = (uint16_t *)(base + (rtg_top + y) * pitch) + rtg_left;
+					const uint16_t *src = rtg_pixels + y * WIDTH;
+					memcpy(dst, src, WIDTH * 2);
+				}
 			UnLockBitMap(lock);
 			return true;
 		}
@@ -503,6 +591,8 @@ void amiga_display_close(void)
 		if (planes[i]) FreeMem(planes[i], PLANES * PLANE_BYTES);
 	s32_video_set_output(NULL, false, false);
 	if (rtg_pixels) FreeMem(rtg_pixels, WIDTH * S32_VIDEO_HEIGHT * 2);
+	if (scaled_pixels) FreeMem(scaled_pixels, scaled_bytes);
+	scaled_pixels = NULL;
 	if (chunky)
 		FreeMem(chunky, CHUNKY_BYTES);
 	if (P96Base) CloseLibrary(P96Base);
@@ -521,9 +611,10 @@ const char *amiga_display_describe(void)
 	if (!screen)
 		return "no screen";
 	if (use_rtg)
-		snprintf(text, sizeof text, "RTG through %s: a %dx%d 16-bit screen, the game's %dx%d picture centred in it, %s",
-			P96Base ? "Picasso96 (p96WritePixelArray)" : "CyberGraphX", screen->Width, screen->Height, WIDTH,
-			S32_VIDEO_HEIGHT, P96Base ? "copied by the driver" : rtg_pixels ? "copied by the CPU into the locked bitmap" :
+		snprintf(text, sizeof text, "RTG through %s: a %dx%d 16-bit screen (mode 0x%08lx, %s), the game's %dx%d picture at %ux centred in it, %s",
+			P96Base ? "Picasso96 (p96WritePixelArray)" : "CyberGraphX", screen->Width, screen->Height,
+			(unsigned long)GetVPModeID(&screen->ViewPort), chosen_mode == INVALID_ID ? "automatic" : "chosen",
+			WIDTH, S32_VIDEO_HEIGHT, picture_scale, P96Base ? "copied by the driver" : rtg_pixels ? "copied by the CPU into the locked bitmap" :
 			"WritePixelArray from 32-bit pixels");
 	else
 		snprintf(text, sizeof text, "AGA PAL: a %dx%d 8-bitplane screen, the game's %dx%d picture, Kalms chunky-to-planar, %s",
