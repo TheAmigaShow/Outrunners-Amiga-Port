@@ -54,6 +54,7 @@ void s32_video_set_scenery_filter(bool (*eligible)(uint32_t));
 
 /* Duplicate vertically sampled rows on large sprites accepted by the scenery filter. */
 void s32_video_pair_scenery_rows(bool enabled);
+void s32_video_pair_max_width(int width);
 
 /* Amiga renderer: draw each sprite list only when a frame shows its buffer (the default), the same pixels
    as drawing it at the swap; false draws every list at its swap, as before (a comparison) */

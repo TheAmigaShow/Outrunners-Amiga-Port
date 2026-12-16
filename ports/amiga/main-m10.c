@@ -752,7 +752,7 @@ static int run_game(int argc, char **argv)
 	char stack_probe;
 	static char data_probe;
 
-	bool pair_scenery = true, eager_sprites = false, exact_fades = false, menu_mixer = false, simple_sprites = false, frame_state = false, old_z80 = false, old_pcm = false, pace_given = false, half = false, live = false, require_pcm22 = false, use_pcm16 = false;
+	bool pair_all = false, pair_scenery = true, eager_sprites = false, exact_fades = false, menu_mixer = false, simple_sprites = false, frame_state = false, old_z80 = false, old_pcm = false, pace_given = false, half = false, live = false, require_pcm22 = false, use_pcm16 = false;
 	int sound_skip = 3;    /* (idle sound passes skipped after one: standard since Anthony, 2026-12-10; EXACTSOUND: 0, every pass, bit-identical) */
 	int half_fx = 2;    /* (the effects chip but the car's samples and the speech two ticks at a time: standard since Anthony, 2026-12-10, P20; FULLFX: 0) */
 	int8_t *bank = NULL;
@@ -796,6 +796,7 @@ static int run_game(int argc, char **argv)
 		else if (!strcmp(option, "ADAPTIVE")) adaptive_pacing = pace_given = true;
 		else if (!strcmp(option, "FIXEDPACE")) { adaptive_pacing = false; pace_given = true; }
 		else if (!strcmp(option, "FINE")) pair_scenery = false;
+		else if (!strcmp(option, "PAIRALL")) pair_all = true;   /* P27: the old rule, half detail for every listed big roadside sprite */
 		else if (!strcmp(option, "EAGER")) eager_sprites = true;
 		else if (!strcmp(option, "EXACTFADES")) exact_fades = true;
 		else if (!strcmp(option, "MENUMIXER")) menu_mixer = true;
@@ -953,6 +954,7 @@ static int run_game(int argc, char **argv)
 		s32_video_init_graphics(assets_graphics());
 		s32_video_set_scenery_filter(roadside_frame);
 		s32_video_pair_scenery_rows(pair_scenery);
+		s32_video_pair_max_width(pair_all ? 0 : 64);
 		s32_video_defer_sprites(!eager_sprites);
 		s32_video_exact_fades(exact_fades);
 		s32_video_menu_direct(!menu_mixer);

@@ -155,12 +155,11 @@ static void describe_mode(ULONG mode, char *text, size_t size)
 
 enum
 {
-	GAD_DETAIL = 1, GAD_MODE_TEXT, GAD_PICTURE, GAD_CHOOSE, GAD_DISPLAY, GAD_PIXELS, GAD_SKIP, GAD_HALF, GAD_EXACT,
+	GAD_DETAIL = 1, GAD_MODE_TEXT, GAD_PICTURE, GAD_CHOOSE, GAD_PIXELS, GAD_SKIP, GAD_HALF, GAD_EXACT,
 	GAD_PACING, GAD_AHI, GAD_PLAY, GAD_SAVE, GAD_DEFAULTS, GAD_QUIT, GAD_COUNT
 };
 
 static STRPTR detail_labels[] = { (STRPTR)"High (exact)", (STRPTR)"Medium", (STRPTR)"Low", NULL };
-static STRPTR display_labels[] = { (STRPTR)"RTG (AGA: later)", NULL };
 static STRPTR pixel_labels[] = { (STRPTR)"1x1", (STRPTR)"2x2", NULL };
 static STRPTR pacing_labels[] = { (STRPTR)"Adaptive", (STRPTR)"Fixed", NULL };
 
@@ -243,9 +242,6 @@ bool amiga_settings_window(amiga_settings *s)
 	AT(left, field, "Picture", GAD_PICTURE, PLACETEXT_LEFT);
 	gadget = CreateGadget(TEXT_KIND, gadget, &ng, GTTX_Text,
 		(ULONG)"Scaled (hi-res drawing: later)", GTTX_Border, TRUE, TAG_DONE);
-	y += line;
-	AT(left, field, "Display", GAD_DISPLAY, PLACETEXT_LEFT);
-	gadget = gadgets[GAD_DISPLAY] = CreateGadget(CYCLE_KIND, gadget, &ng, GTCY_Labels, (ULONG)display_labels, TAG_DONE);
 	y += line;
 	AT(left, field, "Pixels", GAD_PIXELS, PLACETEXT_LEFT);
 	gadget = gadgets[GAD_PIXELS] = CreateGadget(CYCLE_KIND, gadget, &ng, GTCY_Labels, (ULONG)pixel_labels,

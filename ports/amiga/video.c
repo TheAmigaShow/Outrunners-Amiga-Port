@@ -123,10 +123,18 @@ const unsigned long *s32_video_bench_paths(void)
 void (*s32_video_pump)(void);
 #define VIDEO_PUMP() do { if (s32_video_pump) s32_video_pump(); } while (0)
 static bool packed_565, half_scenery, pair_scenery_rows;
+static int pair_max_width = 64;   /* standard detail: roadside sprites pair (half detail) only when this many pixels wide on screen or fewer, i.e. far ones; 0 = no limit (PAIRALL) */
 static s32_packed_format packed_format;
 static uint16_t packed_colors[32768];
 
 static void draw_all_deferred(void);
+
+void s32_video_pair_max_width(int width)
+{
+	if (width != pair_max_width)
+		draw_all_deferred();
+	pair_max_width = width;
+}
 
 void s32_video_pair_scenery_rows(bool enabled)
 {
@@ -1931,7 +1939,7 @@ static int draw_sprite(uint32_t entry, int x_offset, int y_offset, const area *i
 		const int visible_width = right - left + 1;
 		const bool paired = !pens && reuse && !half_scenery && visible_width >= 48 && abs(y_end - y) >= 32
 			&& scenery_filter && ((simple_sprites && road_over_scenery()
-				&& (width != (sprite.bits8 ? 4 : 8) * source_width || height != source_height)) || scenery_filter(frame_address));
+				&& (width != (sprite.bits8 ? 4 : 8) * source_width || height != source_height)) || ((simple_sprites || pair_max_width <= 0 || visible_width <= pair_max_width) && scenery_filter(frame_address)));
 		sprite_art *art = !pens && reuse && !paired && bits == 4 && s32_workers_count() == 0
 			? cached_art(frame_address, source_width * 8, source_height, end_pen) : NULL;
 		unsigned source_y = phase >> 16;
