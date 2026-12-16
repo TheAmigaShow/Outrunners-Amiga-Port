@@ -778,6 +778,7 @@ static int run_game(int argc, char **argv)
 			if (!settings.sound_skip) sound_skip = 0;
 			if (!settings.half_fx) half_fx = 0;
 			if (settings.exact_sound) sound_skip = half_fx = 0;
+			if (settings.live_music) live = true;
 			if (!settings.adaptive) { adaptive_pacing = false; pace_given = true; }
 			amiga_display_set_mode(settings.mode);
 		}

@@ -46,6 +46,7 @@ void amiga_settings_defaults(amiga_settings *s)
 	s->half_fx = true;
 	s->exact_sound = false;
 	s->adaptive = true;
+	s->live_music = false;
 	s->mode = INVALID_ID;
 }
 
@@ -67,6 +68,7 @@ static bool read_prefs(const char *name, amiga_settings *s)
 		else if (!strcmp(line, "SOUNDSKIP")) s->sound_skip = on;
 		else if (!strcmp(line, "HALFFX")) s->half_fx = on;
 		else if (!strcmp(line, "EXACTSOUND")) s->exact_sound = on;
+		else if (!strcmp(line, "LIVEMUSIC")) s->live_music = on;
 		else if (!strcmp(line, "PACING")) s->adaptive = strcmp(value, "FIXED") != 0;
 		else if (!strcmp(line, "MODE")) s->mode = !strcmp(value, "AUTO") ? INVALID_ID : strtoul(value, NULL, 16);
 	}
@@ -89,10 +91,10 @@ static bool write_prefs(const char *name, const amiga_settings *s)
 	if (s->mode == INVALID_ID) strcpy(mode, "AUTO");
 	else snprintf(mode, sizeof mode, "%08lx", (unsigned long)s->mode);
 	const int length = snprintf(text, sizeof text,
-		"DETAIL=%s\nPIXELS=%s\nSOUNDSKIP=%d\nHALFFX=%d\nEXACTSOUND=%d\nPACING=%s\nMODE=%s\n",
+		"DETAIL=%s\nPIXELS=%s\nSOUNDSKIP=%d\nHALFFX=%d\nEXACTSOUND=%d\nPACING=%s\nMODE=%s\nLIVEMUSIC=%d\n",
 		s->detail == AMIGA_DETAIL_LOW ? "LOW" : s->detail == AMIGA_DETAIL_MEDIUM ? "MEDIUM" : "HIGH",
 		s->pixels_double ? "2x2" : "1x1", s->sound_skip, s->half_fx, s->exact_sound,
-		s->adaptive ? "ADAPTIVE" : "FIXED", mode);
+		s->adaptive ? "ADAPTIVE" : "FIXED", mode, s->live_music);
 	const bool done = Write(file, text, length) == length;
 	Close(file);
 	return done;
@@ -155,7 +157,7 @@ static void describe_mode(ULONG mode, char *text, size_t size)
 
 enum
 {
-	GAD_DETAIL = 1, GAD_MODE_TEXT, GAD_PICTURE, GAD_CHOOSE, GAD_PIXELS, GAD_SKIP, GAD_HALF, GAD_EXACT,
+	GAD_DETAIL = 1, GAD_MODE_TEXT, GAD_PICTURE, GAD_CHOOSE, GAD_PIXELS, GAD_SKIP, GAD_HALF, GAD_EXACT, GAD_LIVE,
 	GAD_PACING, GAD_AHI, GAD_PLAY, GAD_SAVE, GAD_DEFAULTS, GAD_QUIT, GAD_COUNT
 };
 
@@ -265,6 +267,12 @@ bool amiga_settings_window(amiga_settings *s)
 	AT(left + 34, field, NULL, GAD_EXACT + 100, 0);
 	gadget = CreateGadget(TEXT_KIND, gadget, &ng, GTTX_Text, (ULONG)"Exact arcade sound (slower)", TAG_DONE);
 	y += line;
+	AT(left, 26, NULL, GAD_LIVE, 0);
+	gadget = gadgets[GAD_LIVE] = CreateGadget(CHECKBOX_KIND, gadget, &ng, GTCB_Checked, s->live_music,
+		GTCB_Scaled, TRUE, TAG_DONE);
+	AT(left + 34, field, NULL, GAD_LIVE + 100, 0);
+	gadget = CreateGadget(TEXT_KIND, gadget, &ng, GTTX_Text, (ULONG)"Live music (needs a fast CPU)", TAG_DONE);
+	y += line;
 	AT(left, field, "Pacing", GAD_PACING, PLACETEXT_LEFT);
 	gadget = gadgets[GAD_PACING] = CreateGadget(CYCLE_KIND, gadget, &ng, GTCY_Labels, (ULONG)pacing_labels,
 		GTCY_Active, !s->adaptive, TAG_DONE);
@@ -335,6 +343,7 @@ bool amiga_settings_window(amiga_settings *s)
 					GT_SetGadgetAttrs(gadgets[GAD_SKIP], window, NULL, GA_Disabled, s->exact_sound, TAG_DONE);
 					GT_SetGadgetAttrs(gadgets[GAD_HALF], window, NULL, GA_Disabled, s->exact_sound, TAG_DONE);
 					break;
+				case GAD_LIVE: s->live_music = !s->live_music; break;
 				case GAD_PACING: s->adaptive = code == 0; break;
 				case GAD_CHOOSE:
 					choose_mode(window, s);
@@ -356,6 +365,7 @@ bool amiga_settings_window(amiga_settings *s)
 					GT_SetGadgetAttrs(gadgets[GAD_SKIP], window, NULL, GTCB_Checked, TRUE, GA_Disabled, FALSE, TAG_DONE);
 					GT_SetGadgetAttrs(gadgets[GAD_HALF], window, NULL, GTCB_Checked, TRUE, GA_Disabled, FALSE, TAG_DONE);
 					GT_SetGadgetAttrs(gadgets[GAD_EXACT], window, NULL, GTCB_Checked, FALSE, TAG_DONE);
+					GT_SetGadgetAttrs(gadgets[GAD_LIVE], window, NULL, GTCB_Checked, FALSE, TAG_DONE);
 					GT_SetGadgetAttrs(gadgets[GAD_PACING], window, NULL, GTCY_Active, 0, TAG_DONE);
 					describe_mode(s->mode, mode_text, sizeof mode_text);
 					GT_SetGadgetAttrs(gadgets[GAD_MODE_TEXT], window, NULL, GTTX_Text, (ULONG)mode_text, TAG_DONE);

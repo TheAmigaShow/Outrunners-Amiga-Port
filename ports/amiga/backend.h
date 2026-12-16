@@ -33,7 +33,7 @@ void amiga_display_set_mode(uint32_t mode);    /* (PROF26: the settings' screen 
 enum { AMIGA_DETAIL_HIGH, AMIGA_DETAIL_MEDIUM, AMIGA_DETAIL_LOW };
 typedef struct {
 	int detail;
-	bool pixels_double, sound_skip, half_fx, exact_sound, adaptive;
+	bool pixels_double, sound_skip, half_fx, exact_sound, adaptive, live_music;
 	uint32_t mode;
 } amiga_settings;
 void amiga_settings_defaults(amiga_settings *s);
