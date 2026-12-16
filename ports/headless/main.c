@@ -683,6 +683,8 @@ int main(int argc, char **argv)
 		fprintf(stderr, "%s cannot be written\n", getenv("ORUNNERS_DUMP_ASSETS"));
 	if (getenv("ORUNNERS_DUMP_UNITS") && !assets_dump_units(getenv("ORUNNERS_DUMP_UNITS")))
 		fprintf(stderr, "%s cannot be written\n", getenv("ORUNNERS_DUMP_UNITS"));
+	if (getenv("ORUNNERS_DUMP_SOUND_UNITS") && !assets_dump_sound_units(getenv("ORUNNERS_DUMP_SOUND_UNITS")))
+		fprintf(stderr, "%s cannot be written\n", getenv("ORUNNERS_DUMP_SOUND_UNITS"));
 #endif
 	if (script_path)
 	{

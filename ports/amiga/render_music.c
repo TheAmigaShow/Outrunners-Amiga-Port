@@ -37,16 +37,18 @@ static void song_started(unsigned player, uint8_t song, uint16_t next)
 	}
 }
 
-int main(int argc, char **argv)
+/* One radio command's music, from the assets in 'assets' (with their pcm22.bin), into 'output' as 22,050 Hz
+   stereo 16-bit samples: 0 with its length and loop point (-1: it ends), 1 or 2 when it fails. The board's
+   state is the process's: one command a process */
+int amiga_render_music(const char *assets, int command, const char *output, unsigned long long *length,
+	long long *loop)
 {
-	if (argc != 4) { fputs("Usage: orunners_amiga_music assets command output.s16le\n", stderr); return 1; }
-	int command = atoi(argv[2]);
 	if ((command < 1 || command > 18) && (command < 0xe0 || command > 0xf4)) return 1;
-	const char *error = assets_load(argv[1]);
+	const char *error = assets_load(assets);
 	if (error) { fprintf(stderr, "%s\n", error); return 1; }
-	int8_t *bank = assets_load_pcm22(argv[1]);
+	int8_t *bank = assets_load_pcm22(assets);
 	if (!bank) { fputs("Run prepare_pcm22.py first\n", stderr); return 1; }
-	FILE *out = fopen(argv[3], "wb");
+	FILE *out = fopen(output, "wb");
 	if (!out) return 1;
 	s32_init(NULL);
 	s32_board.sound_at = assets_sound_data;
@@ -90,7 +92,22 @@ int main(int argc, char **argv)
 		if (end_sample && produced >= end_sample) break;
 	}
 	if (fclose(out) || !written || !end_sample) { fputs("No complete song or loop found\n", stderr); return 2; }
-	printf("%llu %lld\n", (unsigned long long)written, looping ? (long long)loop_sample : -1LL);
+	*length = (unsigned long long)written;
+	*loop = looping ? (long long)loop_sample : -1LL;
 	free(bank);
 	return 0;
 }
+
+#ifndef ORUNNERS_AMIGA_MAKER
+int main(int argc, char **argv)
+{
+	unsigned long long length;
+	long long loop;
+
+	if (argc != 4) { fputs("Usage: orunners_amiga_music assets command output.s16le\n", stderr); return 1; }
+	const int result = amiga_render_music(argv[1], atoi(argv[2]), argv[3], &length, &loop);
+	if (!result)
+		printf("%llu %lld\n", length, loop);
+	return result;
+}
+#endif
