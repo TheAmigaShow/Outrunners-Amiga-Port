@@ -716,6 +716,32 @@ static void startup_message(const char *stage)
 	}
 }
 
+/* Without the two sound files the music is made while the game runs and sounds bad on most machines: say
+   so on the loading window and wait, so that it is seen (Anthony, 2026-12-16) */
+static void warn_missing_sound(const char *assets)
+{
+	static const char *const files[] = { "sound/music.ima", "sound/pcm22.bin" };
+	bool missing = false;
+	for (int i = 0; i < 2; i++)
+	{
+		char name[512];
+		snprintf(name, sizeof name, "%s/%s", assets, files[i]);
+		FILE *file = fopen(name, "rb");
+		if (file) { fclose(file); continue; }
+		snprintf(name, sizeof name, "WARNING: assets/%s is missing.", files[i]);
+		startup_message(name);
+		missing = true;
+	}
+	if (!missing) return;
+	startup_message("The sound will be poor. Make the files with the");
+	startup_message("PC-Tool in the download (see ReadMe.txt).");
+	if (loading_window)
+	{
+		amiga_loading_line("Press Return to play anyway.");
+		amiga_loading_wait_return();
+	}
+}
+
 static int startup_error(const char *message)
 {
 	amiga_loading_line(message);
@@ -914,6 +940,7 @@ static int run_game(int argc, char **argv)
 		s32_script_free(benchmark_script);
 		return startup_error("Could not load sound/pcm22.bin (requires 2 MiB free Fast RAM). Run prepare_pcm22.py on the assets first.");
 	}
+	if (!live && !use_pcm16 && !benchmark_script) warn_missing_sound(path);
 	startup_message(display == AMIGA_AGA ? "Opening AGA screen" : "Opening RTG screen");
 	error = amiga_display_open(display);
 	if (error) goto cleanup;
