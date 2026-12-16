@@ -241,7 +241,7 @@ bool amiga_settings_window(amiga_settings *s)
 	AT(left + field + 8, char_width * 12, "Choose...", GAD_CHOOSE, PLACETEXT_IN);
 	gadget = gadgets[GAD_CHOOSE] = CreateGadget(BUTTON_KIND, gadget, &ng, GA_Disabled, !settings_asl, TAG_DONE);
 	y += line;
-	AT(left, field, NULL, GAD_PICTURE, 0);    /* (Anthony, 2026-12-16: say the screen choice is not in use yet) */
+	AT(left, field, NULL, GAD_PICTURE, 0);    /* (the screen choice is not in use yet) */
 	gadget = CreateGadget(TEXT_KIND, gadget, &ng, GTTX_Text,
 		(ULONG)"(future use: does nothing yet)", TAG_DONE);
 	y += line;

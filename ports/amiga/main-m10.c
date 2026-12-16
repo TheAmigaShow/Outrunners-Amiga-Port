@@ -717,7 +717,7 @@ static void startup_message(const char *stage)
 }
 
 /* Without the two sound files the music is made while the game runs and sounds bad on most machines: say
-   so on the loading window and wait, so that it is seen (Anthony, 2026-12-16) */
+   so on the loading window and wait, so that it is seen */
 static void warn_missing_sound(const char *assets)
 {
 	static const char *const files[] = { "sound/music.ima", "sound/pcm22.bin" };
