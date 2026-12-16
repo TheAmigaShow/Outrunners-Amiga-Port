@@ -24,11 +24,11 @@ its assets out of it.
 
 ## Amiga
 
-**[Download OutRunners for the Amiga, version 1](https://github.com/TheAmigaShow/Outrunners-Amiga-Port/releases/tag/amiga-v1)**: a one-player port
+**[Download OutRunners for the Amiga, version 1.1](https://github.com/TheAmigaShow/Outrunners-Amiga-Port/releases/tag/amiga-v1.1)**: a one-player port
 for a 68060 or faster with a Picasso96 or CyberGraphX graphics card, AmigaOS 3.x and AHI. It includes no game data:
 you bring your own `orunners` ROM set, and make the sound files from it with the small Windows tool in the download.
 `ReadMe.txt` in the download has the setup steps, controls and credits. The source is at the
-[`amiga-v1` tag](https://github.com/TheAmigaShow/Outrunners-Amiga-Port/tree/amiga-v1).
+[`amiga-v1.1` tag](https://github.com/TheAmigaShow/Outrunners-Amiga-Port/tree/amiga-v1.1).
 
 Amiga port by Silverstreak, with Claude (Anthropic) and Codex (OpenAI).
 
